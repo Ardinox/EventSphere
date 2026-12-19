@@ -30,7 +30,7 @@ public class EventServiceImplementTest {
     private EventRepository eventRepository;
 
     @InjectMocks
-    private EventService eventService;
+    private EventServiceImplement eventService;
 
     @Test
     void createEvent_shouldReturnCreatedEvent(){
@@ -67,8 +67,8 @@ public class EventServiceImplementTest {
         CreateEventRequest request= new CreateEventRequest(
                 "Tech Conference",
                 "A technology conference",
-                LocalDateTime.of(2027, 8, 15, 10, 0),
                 LocalDateTime.of(2027, 8, 15, 17, 0),
+                LocalDateTime.of(2027, 8, 15, 10, 0),
                 "Auditorium, New Administrative Building",
                 500
         );
@@ -78,7 +78,7 @@ public class EventServiceImplementTest {
 
     @Test
     void getAllEvents_shouldReturnAllEvents(){
-        Event event1=createSampleEvent(1L, "tech Conference");
+        Event event1=createSampleEvent(1L, "Tech Conference");
         Event event2=createSampleEvent(2L, "Developer Meetup");
 
         when(eventRepository.findAll()).thenReturn(List.of(event1, event2));
@@ -94,7 +94,7 @@ public class EventServiceImplementTest {
 
     @Test
     void getEventById_shouldReturnEventWhenIdExists(){
-        Event event=createSampleEvent(1L, "tech Conference");
+        Event event=createSampleEvent(1L, "Tech Conference");
         when(eventRepository.findById(1L)).thenReturn(Optional.of(event));
 
         EventResponse response = eventService.getEventById(1L);
