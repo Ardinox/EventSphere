@@ -14,6 +14,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -81,15 +85,27 @@ public class EventServiceImplementTest {
         Event event1=createSampleEvent(1L, "Tech Conference");
         Event event2=createSampleEvent(2L, "Developer Meetup");
 
-        when(eventRepository.findAll()).thenReturn(List.of(event1, event2));
+        Pageable pageable = PageRequest.of(0, 10);
 
-        List<EventResponse> responses = eventService.getAllEvents();
+        Page<Event> eventPage= new PageImpl<>(
+                List.of(event1,event2),
+                pageable,
+                2
+        );
 
-        assertEquals(2, responses.size());
-        assertEquals("Tech Conference", responses.get(0).title());
-        assertEquals("Developer Meetup", responses.get(1).title());
+        when(eventRepository.findAll(pageable)).thenReturn(eventPage);
 
-        verify(eventRepository, times(1)).findAll();
+        Page<EventResponse> responses = eventService.getAllEvents(pageable);
+
+        assertEquals(2, responses.getContent().size());
+        assertEquals(2, responses.getTotalElements());
+        assertEquals(1, responses.getTotalPages());
+        assertEquals(
+                "Tech Conference",
+                responses.getContent().getFirst().title()
+        );
+
+        verify(eventRepository).findAll(pageable);
     }
 
     @Test
@@ -163,6 +179,42 @@ public class EventServiceImplementTest {
 
         verify(eventRepository).existsById(999L);
         verify(eventRepository, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void publishEvent_shouldPublishEvent(){
+        Event event=createSampleEvent(1L, "Tech Conference");
+
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(event));
+
+        when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        EventResponse response=eventService.publishEvent(1L);
+        assertEquals(EventStatus.PUBLISHED, response.status());
+
+        verify(eventRepository).findById(1L);
+        verify(eventRepository).save(event);
+    }
+
+    @Test
+    void publishEvent_shouldThrowExceptionWhenEventDoesNotExist(){
+        when(eventRepository.findById(999L)).thenReturn(Optional.empty());
+
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> eventService.publishEvent(999L));
+        verify(eventRepository, never()).save(any(Event.class));
+    }
+
+    @Test
+    void publishEvent_shouldThrowExceptionWhenEventAlreadyPublished(){
+        Event event=createSampleEvent(1L, "Tech Conference");
+        event.setStatus(EventStatus.PUBLISHED);
+
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(event));
+
+        assertThrows(IllegalStateException.class, () -> eventService.publishEvent(1L));
+        verify(eventRepository, never()).save(any(Event.class));
     }
 
     private Event createSampleEvent(Long id, String title){

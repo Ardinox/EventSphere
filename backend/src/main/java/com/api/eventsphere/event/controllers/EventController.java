@@ -5,11 +5,16 @@ import com.api.eventsphere.event.dto.request.UpdateEventRequest;
 import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.services.EventService;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/api/v1/events")
@@ -28,9 +33,49 @@ public class EventController {
     }
 
     @GetMapping
-    public ResponseEntity<List<EventResponse>> getAllEvents() {
-        List<EventResponse> response = eventService.getAllEvents();
-        return ResponseEntity.ok(response);
+    public ResponseEntity<Page<EventResponse>> getAllEvents(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "startDateTime") String sortBy,
+            @RequestParam(defaultValue = "asc") String direction
+    ) {
+        if(page < 0) {
+            throw new IllegalArgumentException("page must be greater than or equal to 0");
+        }
+        if (size < 1 || size > 100) {
+            throw new IllegalArgumentException(
+                    "Page size must be between 1 and 100"
+            );
+        }
+        List<String> allowedSortFields = List.of(
+                "title",
+                "startDateTime",
+                "endDateTime",
+                "createdAt",
+                "updatedAt"
+        );
+        if (!allowedSortFields.contains(sortBy)) {
+            throw new IllegalArgumentException(
+                    "Invalid sort field: " + sortBy
+            );
+        }
+
+        if(!Objects.equals(direction, "asc") && !Objects.equals(direction, "desc")) {
+            throw new IllegalArgumentException(
+                    "Invalid direction: " + direction
+            );
+        }
+
+        Sort.Direction sortDirection = Sort.Direction.fromString(direction);
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by(sortDirection, sortBy)
+        );
+
+        return ResponseEntity.ok(
+                eventService.getAllEvents(pageable)
+        );
     }
 
     @GetMapping("/{id}")
@@ -47,5 +92,11 @@ public class EventController {
     public ResponseEntity<Void> deleteEvent(@PathVariable Long id) {
         eventService.deleteEvent(id);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{id}/publish")
+    public ResponseEntity<EventResponse> publishEvent(@PathVariable Long id){
+        EventResponse response = eventService.publishEvent(id);
+        return ResponseEntity.ok(response);
     }
 }

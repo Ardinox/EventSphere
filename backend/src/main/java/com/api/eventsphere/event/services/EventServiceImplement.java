@@ -6,11 +6,12 @@ import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.entity.Event;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.repositories.EventRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 @Service
 @Transactional(readOnly = true)
@@ -46,25 +47,27 @@ public class EventServiceImplement implements EventService {
     }
 
     @Override
-    public List<EventResponse> getAllEvents(){
-        return eventRepository.findAll().stream().map(this::mapToResponse).toList();
+    public Page<EventResponse> getAllEvents(Pageable pageable) {
+
+        return eventRepository.findAll(pageable)
+                .map(this::mapToResponse);
     }
 
     @Override
-    public EventResponse getEventById(Long id){
-        Event event =  eventRepository.findById(id).orElseThrow(()->
-                new ResourceNotFoundException("Event not found with ID: "+id)
-                );
+    public EventResponse getEventById(Long id) {
+        Event event = eventRepository.findById(id).orElseThrow(() ->
+                new ResourceNotFoundException("Event not found with ID: " + id)
+        );
         return mapToResponse(event);
     }
 
     @Override
     @Transactional
-    public EventResponse updateEvent(Long id, UpdateEventRequest request){
-        validateEventDates(request.startDateTime(),request.endDateTime());
+    public EventResponse updateEvent(Long id, UpdateEventRequest request) {
+        validateEventDates(request.startDateTime(), request.endDateTime());
 
-        Event event = eventRepository.findById(id).orElseThrow(()->
-                new RuntimeException("Event not found with ID: "+id));
+        Event event = eventRepository.findById(id).orElseThrow(() ->
+                new RuntimeException("Event not found with ID: " + id));
 
         event.setTitle(request.title());
         event.setDescription(request.description());
@@ -79,15 +82,33 @@ public class EventServiceImplement implements EventService {
 
     @Override
     @Transactional
-    public void deleteEvent(Long id){
-        if(!eventRepository.existsById(id)){
-            throw new ResourceNotFoundException("Event not found with ID: "+id);
+    public void deleteEvent(Long id) {
+        if (!eventRepository.existsById(id)) {
+            throw new ResourceNotFoundException("Event not found with ID: " + id);
         }
         eventRepository.deleteById(id);
     }
 
+    @Override
+    @Transactional
+    public EventResponse publishEvent(Long id) {
+        Event event = eventRepository.findById(id)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Event not found with ID: " + id)
+                );
+
+        if(event.getStatus()!=EventStatus.DRAFT){
+            throw new IllegalStateException(
+                    "Only draft events can be published"
+            );
+        }
+        event.setStatus(EventStatus.PUBLISHED);
+        Event publishedEvent = eventRepository.save(event);
+        return mapToResponse(publishedEvent);
+    }
+
     private void validateEventDates(LocalDateTime startDateTime, LocalDateTime endDateTime) {
-        if(!endDateTime.isAfter(startDateTime)) {
+        if (!endDateTime.isAfter(startDateTime)) {
             throw new IllegalArgumentException(
                     "Event end time must be after start time"
             );

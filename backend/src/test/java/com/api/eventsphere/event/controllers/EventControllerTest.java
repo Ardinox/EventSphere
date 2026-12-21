@@ -6,6 +6,7 @@ import com.api.eventsphere.common.exception.ResourceNotFoundException;
 import com.api.eventsphere.event.dto.request.CreateEventRequest;
 import com.api.eventsphere.event.dto.request.UpdateEventRequest;
 import com.api.eventsphere.event.dto.response.EventResponse;
+import com.api.eventsphere.event.entity.Event;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.services.EventService;
 
@@ -17,6 +18,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.springframework.data.domain.*;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -48,7 +50,7 @@ class EventControllerTest {
                 .build();
     }
 
-    // Test 1: Create an event successfully
+    // Test : Create an event successfully
     @Test
     void createEvent_shouldReturnCreatedEvent() throws Exception {
 
@@ -80,28 +82,67 @@ class EventControllerTest {
 
         verify(eventService).createEvent(any(CreateEventRequest.class));
     }
-
-    // Test 2: Retrieve all events
+    // Test : Reject invalid request data
     @Test
-    void getAllEvents_shouldReturnEventList() throws Exception {
+    void createEvent_shouldReturnBadRequestForInvalidData() throws Exception {
+
+        String requestBody = """
+                {
+                    "title": "",
+                    "description": "Invalid event",
+                    "startDateTime": null,
+                    "endDateTime": null,
+                    "venue": "",
+                    "capacity": -10
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation Failed"))
+                .andExpect(jsonPath("$.messages.title").exists())
+                .andExpect(jsonPath("$.messages.startDateTime").exists())
+                .andExpect(jsonPath("$.messages.capacity").exists());
+
+        verifyNoInteractions(eventService);
+    }
+    // Test : Retrieve all events
+    @Test
+    void getAllEvents_shouldReturnPagedEvents() throws Exception {
+        Pageable pageable = PageRequest.of(
+                0,
+                10,
+                Sort.by(Sort.Direction.ASC, "startDateTime")
+        );
 
         EventResponse event1 = createSampleResponse(1L, "Tech Conference");
         EventResponse event2 = createSampleResponse(2L, "Developer Meetup");
 
-        when(eventService.getAllEvents())
-                .thenReturn(List.of(event1, event2));
+        Page<EventResponse> eventPage = new PageImpl<>
+                (List.of(event1, event2),
+                pageable,
+                2
+        );
 
-        mockMvc.perform(get("/api/v1/events"))
+        when(eventService.getAllEvents(any(Pageable.class)))
+                .thenReturn(eventPage);
 
+        mockMvc.perform(get("/api/v1/events")
+                .param("page", "0")
+                .param("size", "10"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[0].title").value("Tech Conference"))
-                .andExpect(jsonPath("$[1].title").value("Developer Meetup"));
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].title")
+                        .value("Tech Conference"));
 
-        verify(eventService).getAllEvents();
+        verify(eventService).getAllEvents(any(Pageable.class));
     }
 
-    // Test 3: Retrieve an event by ID
+    // Test : Retrieve an event by ID
     @Test
     void getEventById_shouldReturnEvent() throws Exception {
 
@@ -119,7 +160,7 @@ class EventControllerTest {
         verify(eventService).getEventById(1L);
     }
 
-    // Test 4: Return 404 when event does not exist
+    // Test : Return 404 when event does not exist
     @Test
     void getEventById_shouldReturnNotFoundWhenEventDoesNotExist() throws Exception {
 
@@ -136,7 +177,7 @@ class EventControllerTest {
         verify(eventService).getEventById(999L);
     }
 
-    // Test 5: Update an event
+    // Test : Update an event
     @Test
     void updateEvent_shouldReturnUpdatedEvent() throws Exception {
 
@@ -172,7 +213,7 @@ class EventControllerTest {
         );
     }
 
-    // Test 6: Delete an event
+    // Test : Delete an event
     @Test
     void deleteEvent_shouldReturnNoContent() throws Exception {
 
@@ -186,32 +227,32 @@ class EventControllerTest {
         verify(eventService).deleteEvent(1L);
     }
 
-    // Test 7: Reject invalid request data
+    // Test : Publish an event
     @Test
-    void createEvent_shouldReturnBadRequestForInvalidData() throws Exception {
+    void publishEvent_shouldReturnPublishedEvent() throws Exception {
+        EventResponse response =createSampleResponse(1L, "Developer Meetup", EventStatus.PUBLISHED);
 
-        String requestBody = """
-                {
-                    "title": "",
-                    "description": "Invalid event",
-                    "startDateTime": null,
-                    "endDateTime": null,
-                    "venue": "",
-                    "capacity": -10
-                }
-                """;
+        when(eventService.publishEvent(1L)).thenReturn(response);
 
-        mockMvc.perform(post("/api/v1/events")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(requestBody))
+        mockMvc.perform(post("/api/v1/events/1/publish"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.title").value("Developer Meetup"))
+                .andExpect(jsonPath("$.status").value("PUBLISHED"));
 
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("Validation Failed"))
-                .andExpect(jsonPath("$.messages.title").exists())
-                .andExpect(jsonPath("$.messages.startDateTime").exists())
-                .andExpect(jsonPath("$.messages.capacity").exists());
+        verify(eventService).publishEvent(1L);
+    }
 
-        verifyNoInteractions(eventService);
+    // Test : Returns 409 error when the event status is not 'DRAFT'
+    @Test
+    void publishEvent_shouldReturnConflictException() throws Exception {
+        EventResponse response =createSampleResponse(1L, "Tech Conference", EventStatus.PUBLISHED);
+
+        when(eventService.publishEvent(1L)).thenThrow(new IllegalStateException("Event is already published"));
+
+        mockMvc.perform(post("/api/v1/events/1/publish"))
+                .andExpect(status().isConflict());
+        verify(eventService).publishEvent(1L);
     }
 
     // Helper method
@@ -226,6 +267,20 @@ class EventControllerTest {
                 "Durgapur",
                 500,
                 EventStatus.DRAFT,
+                LocalDateTime.of(2026, 12, 19, 10, 0),
+                LocalDateTime.of(2026, 12, 19, 10, 0)
+        );
+    }
+    private EventResponse createSampleResponse(Long id, String title, EventStatus status) {
+        return new EventResponse(
+                id,
+                title,
+                "A sample event",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 17, 0),
+                "Auditorium",
+                100,
+                status,
                 LocalDateTime.of(2026, 12, 19, 10, 0),
                 LocalDateTime.of(2026, 12, 19, 10, 0)
         );
