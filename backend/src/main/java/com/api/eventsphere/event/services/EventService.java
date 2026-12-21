@@ -2,6 +2,7 @@ package com.api.eventsphere.event.services;
 
 import com.api.eventsphere.event.dto.request.*;
 import com.api.eventsphere.event.dto.response.EventResponse;
+import com.api.eventsphere.event.enums.EventStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -19,4 +20,10 @@ public interface EventService {
     void deleteEvent(Long id);
 
     EventResponse publishEvent(Long id);
+
+    Page<EventResponse> searchEvents(
+            String title,
+            EventStatus status,
+            Pageable pageable
+    );
 }

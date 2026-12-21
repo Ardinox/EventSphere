@@ -6,7 +6,6 @@ import com.api.eventsphere.common.exception.ResourceNotFoundException;
 import com.api.eventsphere.event.dto.request.CreateEventRequest;
 import com.api.eventsphere.event.dto.request.UpdateEventRequest;
 import com.api.eventsphere.event.dto.response.EventResponse;
-import com.api.eventsphere.event.entity.Event;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.services.EventService;
 
@@ -111,35 +110,45 @@ class EventControllerTest {
     }
     // Test : Retrieve all events
     @Test
-    void getAllEvents_shouldReturnPagedEvents() throws Exception {
+    void searchEvents_shouldApplyTitleAndStatusFilters() throws Exception {
+
         Pageable pageable = PageRequest.of(
                 0,
                 10,
                 Sort.by(Sort.Direction.ASC, "startDateTime")
         );
 
-        EventResponse event1 = createSampleResponse(1L, "Tech Conference");
-        EventResponse event2 = createSampleResponse(2L, "Developer Meetup");
-
-        Page<EventResponse> eventPage = new PageImpl<>
-                (List.of(event1, event2),
-                pageable,
-                2
+        EventResponse event = createSampleResponse(
+                1L,
+                "Tech Conference"
         );
 
-        when(eventService.getAllEvents(any(Pageable.class)))
-                .thenReturn(eventPage);
+        Page<EventResponse> eventPage = new PageImpl<>(
+                List.of(event),
+                pageable,
+                1
+        );
+
+        when(eventService.searchEvents(
+                eq("tech"),
+                eq(EventStatus.PUBLISHED),
+                any(Pageable.class)
+        )).thenReturn(eventPage);
 
         mockMvc.perform(get("/api/v1/events")
-                .param("page", "0")
-                .param("size", "10"))
+                        .param("title", "tech")
+                        .param("status", "PUBLISHED"))
+
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content.length()").value(2))
-                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content.length()").value(1))
                 .andExpect(jsonPath("$.content[0].title")
                         .value("Tech Conference"));
 
-        verify(eventService).getAllEvents(any(Pageable.class));
+        verify(eventService).searchEvents(
+                eq("tech"),
+                eq(EventStatus.PUBLISHED),
+                any(Pageable.class)
+        );
     }
 
     // Test : Retrieve an event by ID

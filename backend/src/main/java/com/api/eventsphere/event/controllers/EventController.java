@@ -3,6 +3,7 @@ package com.api.eventsphere.event.controllers;
 import com.api.eventsphere.event.dto.request.CreateEventRequest;
 import com.api.eventsphere.event.dto.request.UpdateEventRequest;
 import com.api.eventsphere.event.dto.response.EventResponse;
+import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.services.EventService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -34,6 +35,8 @@ public class EventController {
 
     @GetMapping
     public ResponseEntity<Page<EventResponse>> getAllEvents(
+            @RequestParam(required = false) String title,
+            @RequestParam(required = false) EventStatus status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "startDateTime") String sortBy,
@@ -74,7 +77,7 @@ public class EventController {
         );
 
         return ResponseEntity.ok(
-                eventService.getAllEvents(pageable)
+                eventService.searchEvents(title, status, pageable)
         );
     }
 

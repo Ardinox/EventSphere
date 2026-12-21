@@ -2,6 +2,7 @@ package com.api.eventsphere.event;
 
 
 import com.api.eventsphere.event.entity.Event;
+import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.repositories.EventRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,5 +68,35 @@ public class EventIntegrationTest {
                 .andExpect(jsonPath("$.id").value(savedEvent.getId()))
                 .andExpect(jsonPath("$.title").value(title))
                 .andExpect(jsonPath("$.capacity").value(500));
+    }
+
+    @Test
+    void searchEvents_shouldFilterByTitleAndStatus() throws Exception{
+        Event event = new Event();
+
+        event.setTitle("Tech Conference");
+        event.setDescription("Technology event");
+        event.setStartDateTime(
+                java.time.LocalDateTime.of(2027, 8, 15, 10, 0)
+        );
+        event.setEndDateTime(
+                java.time.LocalDateTime.of(2027, 8, 15, 17, 0)
+        );
+        event.setVenue("Durgapur");
+        event.setCapacity(500);
+        event.setStatus(EventStatus.PUBLISHED);
+
+        eventRepository.save(event);
+
+        mockMvc.perform(get("/api/v1/events")
+                        .param("title", "TECH")
+                        .param("status", "PUBLISHED"))
+
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].title")
+                        .value("Tech Conference"))
+                .andExpect(jsonPath("$.content[0].status")
+                        .value("PUBLISHED"));
     }
 }

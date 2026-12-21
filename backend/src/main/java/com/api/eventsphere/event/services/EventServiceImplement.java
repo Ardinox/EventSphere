@@ -8,10 +8,12 @@ import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.repositories.EventRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Service
 @Transactional(readOnly = true)
@@ -97,7 +99,7 @@ public class EventServiceImplement implements EventService {
                         new ResourceNotFoundException("Event not found with ID: " + id)
                 );
 
-        if(event.getStatus()!=EventStatus.DRAFT){
+        if (event.getStatus() != EventStatus.DRAFT) {
             throw new IllegalStateException(
                     "Only draft events can be published"
             );
@@ -105,6 +107,45 @@ public class EventServiceImplement implements EventService {
         event.setStatus(EventStatus.PUBLISHED);
         Event publishedEvent = eventRepository.save(event);
         return mapToResponse(publishedEvent);
+    }
+
+    @Override
+    public Page<EventResponse> searchEvents(
+            String title,
+            EventStatus status,
+            Pageable pageable
+    ) {
+        Specification<Event> specification = (
+                root,
+                query,
+                criteriaBuilder
+        ) ->
+                criteriaBuilder.conjunction();
+
+        if (title != null && !title.isBlank()) {
+            String searchTitle = "%" + title.trim().toLowerCase() + "%";
+
+            specification = specification.and(
+                    (root, query, criteriaBuilder) ->
+                            criteriaBuilder.like(
+                                    criteriaBuilder.lower(root.get("title")),
+                                    searchTitle
+                            )
+            );
+        }
+        if (status != null) {
+
+            specification = specification.and(
+                    (root, query, criteriaBuilder) ->
+                            criteriaBuilder.equal(
+                                    root.get("status"),
+                                    status
+                            )
+            );
+        }
+
+        return eventRepository.findAll(specification, pageable)
+                .map(this::mapToResponse);
     }
 
     private void validateEventDates(LocalDateTime startDateTime, LocalDateTime endDateTime) {
