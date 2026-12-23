@@ -1,13 +1,16 @@
 package com.api.eventsphere.user.services;
 
 import com.api.eventsphere.common.exception.EmailAlreadyExistsException;
+import com.api.eventsphere.common.exception.InvalidCredentialsException;
+import com.api.eventsphere.user.dto.request.LoginRequest;
 import com.api.eventsphere.user.dto.request.RegisterUserRequest;
+import com.api.eventsphere.user.dto.response.LoginResponse;
 import com.api.eventsphere.user.dto.response.UserResponse;
 import com.api.eventsphere.user.entities.AppUser;
 import com.api.eventsphere.user.repositories.UserRepository;
 
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,11 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserServiceImplementation implements UserService{
 
     private final UserRepository userRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
 
-    public UserServiceImplementation(UserRepository userRepository) {
+    public UserServiceImplementation(UserRepository userRepository, PasswordEncoder passwordEncoder) {
         this.userRepository = userRepository;
-        this.passwordEncoder = new BCryptPasswordEncoder();
+        this.passwordEncoder = passwordEncoder;
     }
 
     @Override
@@ -54,6 +57,30 @@ public class UserServiceImplementation implements UserService{
 
         return mapToResponse(savedUser);
     }
+
+    @Override
+    public LoginResponse  login(LoginRequest request){
+        String normalizedEmail=request.email().trim().toLowerCase();
+        AppUser user = userRepository.findByEmail(normalizedEmail)
+                .orElseThrow(()->new InvalidCredentialsException(
+                        "Invalid email or password"
+                       ));
+
+        boolean passwordMatch = passwordEncoder.matches(request.password(), user.getPasswordHash());
+
+        if(!passwordMatch){
+            throw new InvalidCredentialsException(
+                    "Invalid Credentials"
+            );
+        }
+        return new LoginResponse(
+                user.getId(),
+                user.getFullName(),
+                user.getEmail(),
+                "Login Successful"
+        );
+    }
+
     private UserResponse mapToResponse(AppUser user){
         return new UserResponse(
                 user.getId(),

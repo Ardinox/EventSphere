@@ -1,6 +1,8 @@
 package com.api.eventsphere.user.controllers;
 
+import com.api.eventsphere.user.dto.request.LoginRequest;
 import com.api.eventsphere.user.dto.request.RegisterUserRequest;
+import com.api.eventsphere.user.dto.response.LoginResponse;
 import com.api.eventsphere.user.dto.response.UserResponse;
 import com.api.eventsphere.user.services.UserService;
 import jakarta.validation.Valid;
@@ -29,5 +31,14 @@ public class UserController {
         return ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(userResponse);
+    }
+
+    @PostMapping("/login")
+    public ResponseEntity<LoginResponse> login(
+            @Valid @RequestBody LoginRequest request
+    ){
+        LoginResponse response = userService.login(request);
+
+        return ResponseEntity.ok(response);
     }
 }

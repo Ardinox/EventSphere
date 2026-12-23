@@ -1,7 +1,10 @@
 package com.api.eventsphere.user.service;
 
 import com.api.eventsphere.common.exception.EmailAlreadyExistsException;
+import com.api.eventsphere.common.exception.InvalidCredentialsException;
+import com.api.eventsphere.user.dto.request.LoginRequest;
 import com.api.eventsphere.user.dto.request.RegisterUserRequest;
+import com.api.eventsphere.user.dto.response.LoginResponse;
 import com.api.eventsphere.user.dto.response.UserResponse;
 import com.api.eventsphere.user.entities.AppUser;
 import com.api.eventsphere.user.repositories.UserRepository;
@@ -13,10 +16,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -30,7 +37,8 @@ public class UserServiceImplTest {
     @InjectMocks
     private UserServiceImplementation userService;
 
-    private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    @Spy
+    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     @Test
     void registerUser_shouldRegisterSuccessfully() {
@@ -208,5 +216,75 @@ public class UserServiceImplTest {
         );
 
         verify(userRepository).saveAndFlush(any(AppUser.class));
+    }
+
+    @Test
+    void login_shouldSucceedWithValidCredentials() {
+
+        AppUser user = new AppUser();
+        user.setId(1L);
+        user.setFullName("John Doe");
+        user.setEmail("john@example.com");
+        user.setPasswordHash(
+                passwordEncoder.encode("SecurePass123")
+        );
+
+        LoginRequest request = new LoginRequest(
+                "john@example.com",
+                "SecurePass123"
+        );
+
+        when(userRepository.findByEmail("john@example.com"))
+                .thenReturn(Optional.of(user));
+
+        LoginResponse response = userService.login(request);
+
+        assertEquals(1L, response.id());
+        assertEquals("John Doe", response.fullName());
+        assertEquals("john@example.com", response.email());
+
+        verify(userRepository).findByEmail("john@example.com");
+    }
+
+    @Test
+    void login_shouldFailWithIncorrectPassword() {
+
+        AppUser user = new AppUser();
+        user.setEmail("john@example.com");
+        user.setPasswordHash(
+                passwordEncoder.encode("SecurePass123")
+        );
+
+        LoginRequest request = new LoginRequest(
+                "john@example.com",
+                "WrongPassword123"
+        );
+
+        when(userRepository.findByEmail("john@example.com"))
+                .thenReturn(Optional.of(user));
+
+        assertThrows(
+                InvalidCredentialsException.class,
+                () -> userService.login(request)
+        );
+    }
+
+    @Test
+    void login_shouldFailWhenUserDoesNotExist() {
+
+        LoginRequest request = new LoginRequest(
+                "unknown@example.com",
+                "SecurePass123"
+        );
+
+        when(userRepository.findByEmail("unknown@example.com"))
+                .thenReturn(Optional.empty());
+
+        assertThrows(
+                InvalidCredentialsException.class,
+                () -> userService.login(request)
+        );
+
+        verify(userRepository, never()).save(any(AppUser.class));
     }
 }
