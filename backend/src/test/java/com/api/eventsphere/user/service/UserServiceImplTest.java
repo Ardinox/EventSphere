@@ -2,12 +2,14 @@ package com.api.eventsphere.user.service;
 
 import com.api.eventsphere.common.exception.EmailAlreadyExistsException;
 import com.api.eventsphere.common.exception.InvalidCredentialsException;
+import com.api.eventsphere.security.JwtService;
 import com.api.eventsphere.user.dto.request.LoginRequest;
 import com.api.eventsphere.user.dto.request.RegisterUserRequest;
 import com.api.eventsphere.user.dto.response.LoginResponse;
 import com.api.eventsphere.user.dto.response.UserResponse;
 import com.api.eventsphere.user.entities.AppUser;
 import com.api.eventsphere.user.repositories.UserRepository;
+import com.api.eventsphere.user.security.AppUserDetails;
 import com.api.eventsphere.user.services.UserServiceImplementation;
 
 import org.junit.jupiter.api.Test;
@@ -17,6 +19,11 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -33,6 +40,12 @@ import static org.mockito.Mockito.*;
 public class UserServiceImplTest {
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private AuthenticationManager authenticationManager;
+
+    @Mock
+    private JwtService jwtService;
 
     @InjectMocks
     private UserServiceImplementation userService;
@@ -221,47 +234,57 @@ public class UserServiceImplTest {
     @Test
     void login_shouldSucceedWithValidCredentials() {
 
-        AppUser user = new AppUser();
-        user.setId(1L);
-        user.setFullName("John Doe");
-        user.setEmail("john@example.com");
-        user.setPasswordHash(
-                passwordEncoder.encode("SecurePass123")
+        AppUserDetails userDetails = new AppUserDetails(
+                createSampleUser()
         );
+
+        Authentication authenticatedToken =
+                UsernamePasswordAuthenticationToken.authenticated(
+                        userDetails,
+                        null,
+                        userDetails.getAuthorities()
+                );
+
+        when(authenticationManager.authenticate(any()))
+                .thenReturn(authenticatedToken);
+
+        when(jwtService.generateAccessToken(
+                1L,
+                "john@example.com",
+                "ROLE_USER"
+        )).thenReturn("mock-jwt-token");
 
         LoginRequest request = new LoginRequest(
                 "john@example.com",
                 "SecurePass123"
         );
 
-        when(userRepository.findByEmail("john@example.com"))
-                .thenReturn(Optional.of(user));
-
         LoginResponse response = userService.login(request);
 
         assertEquals(1L, response.id());
         assertEquals("John Doe", response.fullName());
         assertEquals("john@example.com", response.email());
+        assertEquals("mock-jwt-token", response.accessToken());
+        assertEquals("Bearer", response.tokenType());
 
-        verify(userRepository).findByEmail("john@example.com");
+        verify(authenticationManager).authenticate(any());
+        verify(jwtService).generateAccessToken(
+                1L,
+                "john@example.com",
+                "ROLE_USER"
+        );
     }
 
     @Test
     void login_shouldFailWithIncorrectPassword() {
-
-        AppUser user = new AppUser();
-        user.setEmail("john@example.com");
-        user.setPasswordHash(
-                passwordEncoder.encode("SecurePass123")
-        );
 
         LoginRequest request = new LoginRequest(
                 "john@example.com",
                 "WrongPassword123"
         );
 
-        when(userRepository.findByEmail("john@example.com"))
-                .thenReturn(Optional.of(user));
+        when(authenticationManager.authenticate(any()))
+                .thenThrow(new BadCredentialsException("Bad credentials"));
 
         assertThrows(
                 InvalidCredentialsException.class,
@@ -277,14 +300,24 @@ public class UserServiceImplTest {
                 "SecurePass123"
         );
 
-        when(userRepository.findByEmail("unknown@example.com"))
-                .thenReturn(Optional.empty());
+        when(authenticationManager.authenticate(any()))
+                .thenThrow(new UsernameNotFoundException("User not found"));
 
         assertThrows(
                 InvalidCredentialsException.class,
                 () -> userService.login(request)
         );
+    }
 
-        verify(userRepository, never()).save(any(AppUser.class));
+    private AppUser createSampleUser() {
+
+        AppUser user = new AppUser();
+
+        user.setId(1L);
+        user.setFullName("John Doe");
+        user.setEmail("john@example.com");
+        user.setPasswordHash("hashedPassword");
+
+        return user;
     }
 }

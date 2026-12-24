@@ -2,6 +2,7 @@ package com.api.eventsphere.user.services;
 
 import com.api.eventsphere.common.exception.EmailAlreadyExistsException;
 import com.api.eventsphere.common.exception.InvalidCredentialsException;
+import com.api.eventsphere.security.JwtService;
 import com.api.eventsphere.user.dto.request.LoginRequest;
 import com.api.eventsphere.user.dto.request.RegisterUserRequest;
 import com.api.eventsphere.user.dto.response.LoginResponse;
@@ -9,7 +10,12 @@ import com.api.eventsphere.user.dto.response.UserResponse;
 import com.api.eventsphere.user.entities.AppUser;
 import com.api.eventsphere.user.repositories.UserRepository;
 
+import com.api.eventsphere.user.security.AppUserDetails;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import org.springframework.stereotype.Service;
@@ -21,10 +27,19 @@ public class UserServiceImplementation implements UserService{
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AuthenticationManager authenticationManager;
+    private final JwtService jwtService;
 
-    public UserServiceImplementation(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public UserServiceImplementation(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            AuthenticationManager authenticationManager,
+            JwtService jwtService
+    ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.authenticationManager = authenticationManager;
+        this.jwtService = jwtService;
     }
 
     @Override
@@ -61,24 +76,37 @@ public class UserServiceImplementation implements UserService{
     @Override
     public LoginResponse  login(LoginRequest request){
         String normalizedEmail=request.email().trim().toLowerCase();
-        AppUser user = userRepository.findByEmail(normalizedEmail)
-                .orElseThrow(()->new InvalidCredentialsException(
-                        "Invalid email or password"
-                       ));
 
-        boolean passwordMatch = passwordEncoder.matches(request.password(), user.getPasswordHash());
+        try{
+            Authentication authentication=authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(
+                            normalizedEmail,
+                            request.password()
+                    )
+            );
+            AppUserDetails userDetails=(AppUserDetails) authentication.getPrincipal();
 
-        if(!passwordMatch){
+            String role = userDetails.getAuthorities().iterator().next().getAuthority();
+
+            String accessToken = jwtService.generateAccessToken(
+                    userDetails.getUserId(),
+                    userDetails.getUsername(),
+                    role
+            );
+
+            return new LoginResponse(
+                    userDetails.getUserId(),
+                    userDetails.getFullName(),
+                    userDetails.getUsername(),
+                    "Login successful",
+                    accessToken,
+                    "Bearer"
+            );
+        }catch(AuthenticationException e){
             throw new InvalidCredentialsException(
-                    "Invalid Credentials"
+                    "Invalid email or password"
             );
         }
-        return new LoginResponse(
-                user.getId(),
-                user.getFullName(),
-                user.getEmail(),
-                "Login Successful"
-        );
     }
 
     private UserResponse mapToResponse(AppUser user){
