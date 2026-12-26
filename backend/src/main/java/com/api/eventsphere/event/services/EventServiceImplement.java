@@ -4,11 +4,22 @@ import com.api.eventsphere.common.exception.ResourceNotFoundException;
 import com.api.eventsphere.event.dto.request.*;
 import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.entity.Event;
+import com.api.eventsphere.event.entity.EventOrganiserEntity;
 import com.api.eventsphere.event.enums.EventStatus;
+import com.api.eventsphere.event.enums.OrganiserRole;
+import com.api.eventsphere.event.repositories.EventOrganizerRepository;
 import com.api.eventsphere.event.repositories.EventRepository;
+import com.api.eventsphere.user.entities.AppUser;
+import com.api.eventsphere.user.repositories.UserRepository;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
@@ -20,9 +31,14 @@ import java.util.Locale;
 public class EventServiceImplement implements EventService {
 
     private final EventRepository eventRepository;
+    private final UserRepository userRepository;
+    private final EventOrganizerRepository eventOrganizerRepository;
 
-    public EventServiceImplement(EventRepository eventRepository) {
+    public EventServiceImplement(EventRepository eventRepository, UserRepository userRepository, EventOrganizerRepository eventOrganizerRepository) {
+
         this.eventRepository = eventRepository;
+        this.userRepository = userRepository;
+        this.eventOrganizerRepository = eventOrganizerRepository;
     }
 
     @Override
@@ -43,7 +59,23 @@ public class EventServiceImplement implements EventService {
         event.setCapacity(request.capacity());
         event.setStatus(EventStatus.DRAFT);
 
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        String email = authentication.getName();
+
+        AppUser creator = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found"));
+
+        event.setCreatedBy(creator);
+
         Event savedEvent = eventRepository.save(event);
+
+        EventOrganiserEntity owner = new EventOrganiserEntity();
+        owner.setEvent(savedEvent);
+        owner.setUser(creator);
+        owner.setRole(OrganiserRole.OWNER);
+        eventOrganizerRepository.save(owner);
 
         return mapToResponse(savedEvent);
     }
@@ -69,7 +101,11 @@ public class EventServiceImplement implements EventService {
         validateEventDates(request.startDateTime(), request.endDateTime());
 
         Event event = eventRepository.findById(id).orElseThrow(() ->
-                new RuntimeException("Event not found with ID: " + id));
+                new ResourceNotFoundException("Event not found with ID: " + id));
+
+        AppUser currentUser = getCurrentUser();
+
+        verifyEventOwnership(event, currentUser);
 
         event.setTitle(request.title());
         event.setDescription(request.description());
@@ -85,9 +121,14 @@ public class EventServiceImplement implements EventService {
     @Override
     @Transactional
     public void deleteEvent(Long id) {
-        if (!eventRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Event not found with ID: " + id);
-        }
+        Event event = eventRepository.findById(id)
+                .orElseThrow(()->
+                    new ResourceNotFoundException("Event not found with ID: " + id)
+                );
+
+        AppUser currentUser = getCurrentUser();
+        verifyEventOwnership(event, currentUser);
+
         eventRepository.deleteById(id);
     }
 
@@ -98,6 +139,9 @@ public class EventServiceImplement implements EventService {
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Event not found with ID: " + id)
                 );
+
+        AppUser currentUser = getCurrentUser();
+        verifyEventOwnership(event, currentUser);
 
         if (event.getStatus() != EventStatus.DRAFT) {
             throw new IllegalStateException(
@@ -169,5 +213,24 @@ public class EventServiceImplement implements EventService {
                 event.getCreatedAt(),
                 event.getUpdatedAt()
         );
+    }
+
+    private AppUser getCurrentUser() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+
+        if (authentication == null || !authentication.isAuthenticated()) {
+            throw new IllegalStateException("User is not Authenticated");
+        }
+
+        String email = authentication.getName();
+
+        return userRepository.findByEmail(email).orElseThrow(() ->
+                new ResourceNotFoundException("Authenticated user not found"));
+    }
+
+    private void verifyEventOwnership(Event event, AppUser user) {
+        if (event.getCreatedBy() == null || !event.getCreatedBy().getId().equals(user.getId())) {
+            throw new AccessDeniedException("You are not authorized to perform this action.");
+        }
     }
 }

@@ -1,6 +1,7 @@
 package com.api.eventsphere.event.entity;
 
 import com.api.eventsphere.event.enums.EventStatus;
+import com.api.eventsphere.user.entities.AppUser;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
@@ -46,6 +47,10 @@ public class Event {
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name="created_by")
+    private AppUser createdBy;
 
     @PrePersist
     protected void onCreate() {
