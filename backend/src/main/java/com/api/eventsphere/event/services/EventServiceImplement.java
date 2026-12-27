@@ -6,6 +6,7 @@ import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.entity.Event;
 import com.api.eventsphere.event.entity.EventOrganiserEntity;
 import com.api.eventsphere.event.enums.EventStatus;
+import com.api.eventsphere.event.enums.EventVisibility;
 import com.api.eventsphere.event.enums.OrganiserRole;
 import com.api.eventsphere.event.repositories.EventOrganizerRepository;
 import com.api.eventsphere.event.repositories.EventRepository;
@@ -17,6 +18,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -24,7 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.Locale;
 
 @Service
 @Transactional(readOnly = true)
@@ -33,12 +34,19 @@ public class EventServiceImplement implements EventService {
     private final EventRepository eventRepository;
     private final UserRepository userRepository;
     private final EventOrganizerRepository eventOrganizerRepository;
+    private final EventAccessCodeService accessCodeService;
 
-    public EventServiceImplement(EventRepository eventRepository, UserRepository userRepository, EventOrganizerRepository eventOrganizerRepository) {
+    public EventServiceImplement(
+            EventRepository eventRepository,
+            UserRepository userRepository,
+            EventOrganizerRepository eventOrganizerRepository,
+            EventAccessCodeService accessCodeService
+    ) {
 
         this.eventRepository = eventRepository;
         this.userRepository = userRepository;
         this.eventOrganizerRepository = eventOrganizerRepository;
+        this.accessCodeService = accessCodeService;
     }
 
     @Override
@@ -58,6 +66,11 @@ public class EventServiceImplement implements EventService {
         event.setVenue(request.venue());
         event.setCapacity(request.capacity());
         event.setStatus(EventStatus.DRAFT);
+        event.setVisibility(
+                request.visibility() == null
+                        ? EventVisibility.PRIVATE
+                        : request.visibility()
+        );
 
         Authentication authentication =
                 SecurityContextHolder.getContext().getAuthentication();
@@ -77,13 +90,22 @@ public class EventServiceImplement implements EventService {
         owner.setRole(OrganiserRole.OWNER);
         eventOrganizerRepository.save(owner);
 
+        accessCodeService.generateInitialCode(savedEvent);
+
         return mapToResponse(savedEvent);
     }
 
     @Override
     public Page<EventResponse> getAllEvents(Pageable pageable) {
 
-        return eventRepository.findAll(pageable)
+        Specification<Event> publicEvents =
+                (root, query, criteriaBuilder) ->
+                        criteriaBuilder.equal(
+                                root.get("visibility"),
+                                EventVisibility.PUBLIC
+                        );
+
+        return eventRepository.findAll(publicEvents, pageable)
                 .map(this::mapToResponse);
     }
 
@@ -92,6 +114,12 @@ public class EventServiceImplement implements EventService {
         Event event = eventRepository.findById(id).orElseThrow(() ->
                 new ResourceNotFoundException("Event not found with ID: " + id)
         );
+        if (event.getVisibility() == EventVisibility.PRIVATE
+                && !canViewPrivateEvent(event)) {
+            throw new AccessDeniedException(
+                    "You are not allowed to view this private event"
+            );
+        }
         return mapToResponse(event);
     }
 
@@ -113,6 +141,10 @@ public class EventServiceImplement implements EventService {
         event.setEndDateTime(request.endDateTime());
         event.setVenue(request.venue());
         event.setCapacity(request.capacity());
+
+        if (request.visibility() != null) {
+            event.setVisibility(request.visibility());
+        }
 
         Event updatedEvent = eventRepository.save(event);
         return mapToResponse(updatedEvent);
@@ -164,7 +196,10 @@ public class EventServiceImplement implements EventService {
                 query,
                 criteriaBuilder
         ) ->
-                criteriaBuilder.conjunction();
+                criteriaBuilder.equal(
+                        root.get("visibility"),
+                        EventVisibility.PUBLIC
+                );
 
         if (title != null && !title.isBlank()) {
             String searchTitle = "%" + title.trim().toLowerCase() + "%";
@@ -211,7 +246,8 @@ public class EventServiceImplement implements EventService {
                 event.getCapacity(),
                 event.getStatus(),
                 event.getCreatedAt(),
-                event.getUpdatedAt()
+                event.getUpdatedAt(),
+                event.getVisibility()
         );
     }
 
@@ -232,5 +268,25 @@ public class EventServiceImplement implements EventService {
         if (event.getCreatedBy() == null || !event.getCreatedBy().getId().equals(user.getId())) {
             throw new AccessDeniedException("You are not authorized to perform this action.");
         }
+    }
+
+    private boolean canViewPrivateEvent(Event event) {
+
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken) {
+            return false;
+        }
+
+        return userRepository.findByEmail(authentication.getName())
+                .map(user -> eventOrganizerRepository
+                        .existsByEventIdAndUserId(
+                                event.getId(),
+                                user.getId()
+                        ))
+                .orElse(false);
     }
 }

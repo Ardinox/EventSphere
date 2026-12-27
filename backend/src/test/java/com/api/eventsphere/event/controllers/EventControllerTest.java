@@ -5,8 +5,11 @@ import com.api.eventsphere.common.exception.GlobalExceptionHandler;
 import com.api.eventsphere.common.exception.ResourceNotFoundException;
 import com.api.eventsphere.event.dto.request.CreateEventRequest;
 import com.api.eventsphere.event.dto.request.UpdateEventRequest;
+import com.api.eventsphere.event.dto.response.EventAccessCodeResponse;
 import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.enums.EventStatus;
+import com.api.eventsphere.event.enums.EventVisibility;
+import com.api.eventsphere.event.services.EventAccessCodeService;
 import com.api.eventsphere.event.services.EventService;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.springframework.data.domain.*;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -34,6 +38,8 @@ class EventControllerTest {
 
     @Mock
     private EventService eventService;
+
+    @Mock EventAccessCodeService accessCodeService;
 
     @InjectMocks
     private EventController eventController;
@@ -108,6 +114,52 @@ class EventControllerTest {
 
         verifyNoInteractions(eventService);
     }
+    // Test : Reject invalid visibility enum value
+    @Test
+    void createEvent_shouldReturnBadRequestForInvalidVisibility() throws Exception {
+        String requestBody = """
+                {
+                    "title": "Tech Conference",
+                    "description": "A technology conference",
+                    "startDateTime": "2027-08-15T10:00:00",
+                    "endDateTime": "2027-08-15T17:00:00",
+                    "venue": "Durgapur",
+                    "capacity": 500,
+                    "visibility": "PUBLIC_ISH"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(eventService);
+    }
+
+    // Test : Reject invalid visibility enum value on update
+    @Test
+    void updateEvent_shouldReturnBadRequestForInvalidVisibility() throws Exception {
+        String requestBody = """
+                {
+                    "title": "Updated Conference",
+                    "description": "Updated conference details",
+                    "startDateTime": "2027-08-15T10:00:00",
+                    "endDateTime": "2027-08-15T18:00:00",
+                    "venue": "Kolkata",
+                    "capacity": 600,
+                    "visibility": "INVALID"
+                }
+                """;
+
+        mockMvc.perform(put("/api/v1/events/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(eventService);
+    }
+
     // Test : Retrieve all events
     @Test
     void searchEvents_shouldApplyTitleAndStatusFilters() throws Exception {
@@ -264,6 +316,55 @@ class EventControllerTest {
         verify(eventService).publishEvent(1L);
     }
 
+    @Test
+    void regenerateAccessCodeShouldReturnOkWithNewAccessCode() throws Exception {
+        Long eventId = 1L;
+        EventAccessCodeResponse response = new EventAccessCodeResponse(
+                eventId,
+                "AB12CD34",
+                "http://localhost:3000/join/AB12CD34",
+                true,
+                null
+        );
+
+        when(accessCodeService.regenerateCode(eventId)).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/events/{id}/access-code/regenerate", eventId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.eventId").value(eventId))
+                .andExpect(jsonPath("$.code").value("AB12CD34"))
+                .andExpect(jsonPath("$.shareUrl").value("http://localhost:3000/join/AB12CD34"))
+                .andExpect(jsonPath("$.active").value(true));
+
+        verify(accessCodeService).regenerateCode(eventId);
+    }
+
+    @Test
+    void regenerateAccessCodeShouldReturnNotFoundWhenEventDoesNotExist() throws Exception {
+        Long eventId = 99L;
+
+        when(accessCodeService.regenerateCode(eventId))
+                .thenThrow(new ResourceNotFoundException("Event not found with id: " + eventId));
+
+        mockMvc.perform(post("/api/v1/events/{id}/access-code/regenerate", eventId))
+                .andExpect(status().isNotFound());
+
+        verify(accessCodeService).regenerateCode(eventId);
+    }
+
+    @Test
+    void regenerateAccessCodeShouldReturnForbiddenWhenUserIsUnauthorized() throws Exception {
+        Long eventId = 1L;
+
+        when(accessCodeService.regenerateCode(eventId))
+                .thenThrow(new AccessDeniedException("Only OWNER or ADMIN can regenerate access codes"));
+
+        mockMvc.perform(post("/api/v1/events/{id}/access-code/regenerate", eventId))
+                .andExpect(status().isForbidden());
+
+        verify(accessCodeService).regenerateCode(eventId);
+    }
+
     // Helper method
     private EventResponse createSampleResponse(Long id, String title) {
 
@@ -277,7 +378,8 @@ class EventControllerTest {
                 500,
                 EventStatus.DRAFT,
                 LocalDateTime.of(2026, 12, 19, 10, 0),
-                LocalDateTime.of(2026, 12, 19, 10, 0)
+                LocalDateTime.of(2026, 12, 19, 10, 0),
+                EventVisibility.PRIVATE
         );
     }
     private EventResponse createSampleResponse(Long id, String title, EventStatus status) {
@@ -291,7 +393,8 @@ class EventControllerTest {
                 100,
                 status,
                 LocalDateTime.of(2026, 12, 19, 10, 0),
-                LocalDateTime.of(2026, 12, 19, 10, 0)
+                LocalDateTime.of(2026, 12, 19, 10, 0),
+                EventVisibility.PRIVATE
         );
     }
 }

@@ -1,6 +1,7 @@
 package com.api.eventsphere.event.dto.response;
 
 import com.api.eventsphere.event.enums.EventStatus;
+import com.api.eventsphere.event.enums.EventVisibility;
 
 import java.time.LocalDateTime;
 
@@ -14,5 +15,6 @@ public record EventResponse(
         Integer capacity,
         EventStatus status,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        EventVisibility visibility
 ) {}

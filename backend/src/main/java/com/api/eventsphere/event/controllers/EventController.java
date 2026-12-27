@@ -2,8 +2,10 @@ package com.api.eventsphere.event.controllers;
 
 import com.api.eventsphere.event.dto.request.CreateEventRequest;
 import com.api.eventsphere.event.dto.request.UpdateEventRequest;
+import com.api.eventsphere.event.dto.response.EventAccessCodeResponse;
 import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.enums.EventStatus;
+import com.api.eventsphere.event.services.EventAccessCodeService;
 import com.api.eventsphere.event.services.EventService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -22,8 +24,12 @@ import java.util.Objects;
 public class EventController {
 
     private final EventService eventService;
-    public EventController(EventService eventService) {
+    private final EventAccessCodeService accessCodeService;
+    public EventController(
+            EventService eventService,
+            EventAccessCodeService accessCodeService) {
         this.eventService = eventService;
+        this.accessCodeService = accessCodeService;
     }
 
     @PostMapping
@@ -101,5 +107,12 @@ public class EventController {
     public ResponseEntity<EventResponse> publishEvent(@PathVariable Long id){
         EventResponse response = eventService.publishEvent(id);
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/{id}/access-code/regenerate")
+    public ResponseEntity<EventAccessCodeResponse> regenerateAccessCode(@PathVariable Long id){
+        return ResponseEntity.ok(
+                accessCodeService.regenerateCode(id)
+        );
     }
 }

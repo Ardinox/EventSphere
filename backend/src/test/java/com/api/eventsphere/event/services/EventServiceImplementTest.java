@@ -6,6 +6,7 @@ import com.api.eventsphere.event.dto.request.UpdateEventRequest;
 import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.entity.Event;
 import com.api.eventsphere.event.enums.EventStatus;
+import com.api.eventsphere.event.enums.EventVisibility;
 import com.api.eventsphere.event.repositories.EventOrganizerRepository;
 import com.api.eventsphere.event.repositories.EventRepository;
 import com.api.eventsphere.user.entities.AppUser;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -25,8 +27,10 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -36,6 +40,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -49,6 +54,9 @@ public class EventServiceImplementTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private EventAccessCodeService accessCodeService;
 
     @InjectMocks
     private EventServiceImplement eventService;
@@ -70,7 +78,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 10, 0),
                 LocalDateTime.of(2027, 8, 15, 17, 0),
                 "Auditorium, New Administrative Building",
-                500
+                500,
+                EventVisibility.PRIVATE
         );
 
         when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> {
@@ -89,6 +98,91 @@ public class EventServiceImplementTest {
 
         verify(userRepository).findByEmail("owner@example.com");
         verify(eventRepository, times(1)).save(any(Event.class));
+        verify(accessCodeService, times(1)).generateInitialCode(any(Event.class));
+    }
+
+    @Test
+    void createEvent_shouldSaveExplicitPublicVisibility() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        mockAuthenticatedUser(owner);
+
+        CreateEventRequest request = new CreateEventRequest(
+                "Public Tech Conference",
+                "Open to everyone",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 17, 0),
+                "Auditorium",
+                500,
+                EventVisibility.PUBLIC
+        );
+
+        when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> {
+            Event event = invocation.getArgument(0);
+            event.setId(1L);
+            return event;
+        });
+
+        eventService.createEvent(request);
+
+        ArgumentCaptor<Event> eventCaptor = ArgumentCaptor.forClass(Event.class);
+        verify(eventRepository).save(eventCaptor.capture());
+        assertEquals(EventVisibility.PUBLIC, eventCaptor.getValue().getVisibility());
+    }
+
+    @Test
+    void createEvent_shouldSaveExplicitPrivateVisibility() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        mockAuthenticatedUser(owner);
+
+        CreateEventRequest request = new CreateEventRequest(
+                "Private Meetup",
+                "Invite only",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 17, 0),
+                "Room B",
+                50,
+                EventVisibility.PRIVATE
+        );
+
+        when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> {
+            Event event = invocation.getArgument(0);
+            event.setId(1L);
+            return event;
+        });
+
+        eventService.createEvent(request);
+
+        ArgumentCaptor<Event> eventCaptor = ArgumentCaptor.forClass(Event.class);
+        verify(eventRepository).save(eventCaptor.capture());
+        assertEquals(EventVisibility.PRIVATE, eventCaptor.getValue().getVisibility());
+    }
+
+    @Test
+    void createEvent_shouldDefaultToPrivateWhenVisibilityIsOmitted() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        mockAuthenticatedUser(owner);
+
+        CreateEventRequest request = new CreateEventRequest(
+                "Default Visibility Event",
+                "No visibility specified",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 17, 0),
+                "Room C",
+                100,
+                null
+        );
+
+        when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> {
+            Event event = invocation.getArgument(0);
+            event.setId(1L);
+            return event;
+        });
+
+        eventService.createEvent(request);
+
+        ArgumentCaptor<Event> eventCaptor = ArgumentCaptor.forClass(Event.class);
+        verify(eventRepository).save(eventCaptor.capture());
+        assertEquals(EventVisibility.PRIVATE, eventCaptor.getValue().getVisibility());
     }
 
     @Test
@@ -99,7 +193,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 17, 0),
                 LocalDateTime.of(2027, 8, 15, 10, 0),
                 "Auditorium, New Administrative Building",
-                500
+                500,
+                EventVisibility.PRIVATE
         );
 
         assertThrows(IllegalArgumentException.class, () -> eventService.createEvent(request));
@@ -107,38 +202,111 @@ public class EventServiceImplementTest {
     }
 
     @Test
-    void getAllEvents_shouldReturnAllEvents() {
+    void getAllEvents_shouldReturnOnlyPublicEvents() {
         AppUser owner = createSampleUser(1L, "owner@example.com");
-        Event event1 = createSampleEvent(1L, "Tech Conference", owner);
-        Event event2 = createSampleEvent(2L, "Developer Meetup", owner);
+        Event publicEvent = createSampleEvent(1L, "Tech Conference", owner);
+        publicEvent.setVisibility(EventVisibility.PUBLIC);
 
         Pageable pageable = PageRequest.of(0, 10);
-        Page<Event> eventPage = new PageImpl<>(List.of(event1, event2), pageable, 2);
+        Page<Event> eventPage = new PageImpl<>(List.of(publicEvent), pageable, 1);
 
-        when(eventRepository.findAll(pageable)).thenReturn(eventPage);
+        when(eventRepository.findAll(any(Specification.class), eq(pageable))).thenReturn(eventPage);
 
         Page<EventResponse> responses = eventService.getAllEvents(pageable);
 
-        assertEquals(2, responses.getContent().size());
-        assertEquals(2, responses.getTotalElements());
-        assertEquals(1, responses.getTotalPages());
+        assertEquals(1, responses.getContent().size());
+        assertEquals(1, responses.getTotalElements());
         assertEquals("Tech Conference", responses.getContent().getFirst().title());
+        assertEquals(EventVisibility.PUBLIC, responses.getContent().getFirst().visibility());
 
-        verify(eventRepository).findAll(pageable);
+        verify(eventRepository).findAll(any(Specification.class), eq(pageable));
     }
 
     @Test
-    void getEventById_shouldReturnEventWhenIdExists() {
+    void getEventById_anonymousUserRequestsPublicEvent_shouldReturnEvent() {
+        mockAnonymousUser();
         AppUser owner = createSampleUser(1L, "owner@example.com");
-        Event event = createSampleEvent(1L, "Tech Conference", owner);
+        Event event = createSampleEvent(1L, "Public Tech Conference", owner);
+        event.setVisibility(EventVisibility.PUBLIC);
+
         when(eventRepository.findById(1L)).thenReturn(Optional.of(event));
 
         EventResponse response = eventService.getEventById(1L);
 
         assertNotNull(response);
         assertEquals(1L, response.id());
-        assertEquals("Tech Conference", response.title());
+        assertEquals("Public Tech Conference", response.title());
+        assertEquals(EventVisibility.PUBLIC, response.visibility());
         verify(eventRepository).findById(1L);
+        verifyNoInteractions(userRepository, eventOrganizerRepository);
+    }
+
+    @Test
+    void getEventById_anonymousUserRequestsPrivateEvent_shouldThrowAccessDenied() {
+        mockAnonymousUser();
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        Event privateEvent = createSampleEvent(1L, "Private Event", owner);
+        privateEvent.setVisibility(EventVisibility.PRIVATE);
+
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(privateEvent));
+
+        assertThrows(AccessDeniedException.class, () -> eventService.getEventById(1L));
+        verifyNoInteractions(userRepository, eventOrganizerRepository);
+    }
+
+    @Test
+    void getEventById_unrelatedUserRequestsPrivateEvent_shouldThrowAccessDenied() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        AppUser otherUser = createSampleUser(2L, "other@example.com");
+        mockAuthenticatedUser(otherUser);
+
+        Event privateEvent = createSampleEvent(1L, "Private Event", owner);
+        privateEvent.setVisibility(EventVisibility.PRIVATE);
+
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(privateEvent));
+        when(eventOrganizerRepository.existsByEventIdAndUserId(1L, 2L)).thenReturn(false);
+
+        assertThrows(AccessDeniedException.class, () -> eventService.getEventById(1L));
+        verify(eventOrganizerRepository).existsByEventIdAndUserId(1L, 2L);
+    }
+
+    @Test
+    void getEventById_ownerRequestsPrivateEvent_shouldReturnEvent() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        mockAuthenticatedUser(owner);
+
+        Event privateEvent = createSampleEvent(1L, "Owner Private Event", owner);
+        privateEvent.setVisibility(EventVisibility.PRIVATE);
+
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(privateEvent));
+        when(eventOrganizerRepository.existsByEventIdAndUserId(1L, 1L)).thenReturn(true);
+
+        EventResponse response = eventService.getEventById(1L);
+
+        assertNotNull(response);
+        assertEquals(1L, response.id());
+        assertEquals("Owner Private Event", response.title());
+        verify(eventOrganizerRepository).existsByEventIdAndUserId(1L, 1L);
+    }
+
+    @Test
+    void getEventById_registeredOrganiserRequestsPrivateEvent_shouldReturnEvent() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        AppUser organiser = createSampleUser(3L, "organiser@example.com");
+        mockAuthenticatedUser(organiser);
+
+        Event privateEvent = createSampleEvent(1L, "Team Private Event", owner);
+        privateEvent.setVisibility(EventVisibility.PRIVATE);
+
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(privateEvent));
+        when(eventOrganizerRepository.existsByEventIdAndUserId(1L, 3L)).thenReturn(true);
+
+        EventResponse response = eventService.getEventById(1L);
+
+        assertNotNull(response);
+        assertEquals(1L, response.id());
+        assertEquals("Team Private Event", response.title());
+        verify(eventOrganizerRepository).existsByEventIdAndUserId(1L, 3L);
     }
 
     @Test
@@ -164,7 +332,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 10, 0),
                 LocalDateTime.of(2027, 8, 15, 18, 0),
                 "Kolkata",
-                600
+                600,
+                null
         );
 
         when(eventRepository.findById(1L)).thenReturn(Optional.of(existingEvent));
@@ -182,6 +351,58 @@ public class EventServiceImplementTest {
     }
 
     @Test
+    void updateEvent_shouldUpdateVisibilityFromPrivateToPublic() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        mockAuthenticatedUser(owner);
+        Event existingEvent = createSampleEvent(1L, "Private Event", owner);
+        existingEvent.setVisibility(EventVisibility.PRIVATE);
+
+        UpdateEventRequest request = new UpdateEventRequest(
+                "Private Event",
+                "Now public",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 18, 0),
+                "Kolkata",
+                600,
+                EventVisibility.PUBLIC
+        );
+
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(existingEvent));
+        when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        eventService.updateEvent(1L, request);
+
+        assertEquals(EventVisibility.PUBLIC, existingEvent.getVisibility());
+        verify(eventRepository).save(existingEvent);
+    }
+
+    @Test
+    void updateEvent_shouldUpdateVisibilityFromPublicToPrivate() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        mockAuthenticatedUser(owner);
+        Event existingEvent = createSampleEvent(1L, "Public Event", owner);
+        existingEvent.setVisibility(EventVisibility.PUBLIC);
+
+        UpdateEventRequest request = new UpdateEventRequest(
+                "Public Event",
+                "Now private",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 18, 0),
+                "Kolkata",
+                600,
+                EventVisibility.PRIVATE
+        );
+
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(existingEvent));
+        when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        eventService.updateEvent(1L, request);
+
+        assertEquals(EventVisibility.PRIVATE, existingEvent.getVisibility());
+        verify(eventRepository).save(existingEvent);
+    }
+
+    @Test
     void updateEvent_shouldThrowExceptionWhenEventDoesNotExist() {
         UpdateEventRequest request = new UpdateEventRequest(
                 "Updated title",
@@ -189,7 +410,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 10, 0),
                 LocalDateTime.of(2027, 8, 15, 18, 0),
                 "Kolkata",
-                600
+                600,
+                null
         );
 
         when(eventRepository.findById(999L)).thenReturn(Optional.empty());
@@ -216,7 +438,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 10, 0),
                 LocalDateTime.of(2027, 8, 15, 18, 0),
                 "Kolkata",
-                600
+                600,
+                null
         );
 
         when(eventRepository.findById(1L)).thenReturn(Optional.of(existingEvent));
@@ -336,6 +559,15 @@ public class EventServiceImplementTest {
         when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
     }
 
+    private void mockAnonymousUser() {
+        Authentication authentication = new AnonymousAuthenticationToken(
+                "key",
+                "anonymousUser",
+                List.of(new SimpleGrantedAuthority("ROLE_ANONYMOUS"))
+        );
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
+
     private AppUser createSampleUser(Long id, String email) {
         AppUser user = new AppUser();
         user.setId(id);
@@ -353,6 +585,7 @@ public class EventServiceImplementTest {
         event.setVenue("Delhi");
         event.setCapacity(500);
         event.setStatus(EventStatus.DRAFT);
+        event.setVisibility(EventVisibility.PRIVATE);
         event.setCreatedBy(createdBy);
         return event;
     }

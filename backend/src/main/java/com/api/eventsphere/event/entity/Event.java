@@ -1,6 +1,7 @@
 package com.api.eventsphere.event.entity;
 
 import com.api.eventsphere.event.enums.EventStatus;
+import com.api.eventsphere.event.enums.EventVisibility;
 import com.api.eventsphere.user.entities.AppUser;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -51,6 +52,10 @@ public class Event {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name="created_by")
     private AppUser createdBy;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private EventVisibility visibility=EventVisibility.PRIVATE;
 
     @PrePersist
     protected void onCreate() {
