@@ -2,8 +2,10 @@ package com.api.eventsphere.event.services;
 
 import com.api.eventsphere.common.exception.ResourceNotFoundException;
 import com.api.eventsphere.event.dto.response.EventAccessCodeResponse;
+import com.api.eventsphere.event.dto.response.EventShareResponse;
 import com.api.eventsphere.event.entity.Event;
 import com.api.eventsphere.event.entity.EventAccessCode;
+import com.api.eventsphere.event.entity.EventOrganiserEntity;
 import com.api.eventsphere.event.enums.OrganiserRole;
 import com.api.eventsphere.event.repositories.EventAccessCodeRepository;
 import com.api.eventsphere.event.repositories.EventOrganizerRepository;
@@ -87,6 +89,48 @@ public class EventAccessCodeServiceImpl implements EventAccessCodeService {
         EventAccessCode saved = accessCodeRepository.save(newCode);
 
         return mapToResponse(saved);
+    }
+
+    @Override
+    public EventShareResponse getShareDetails(Long eventId){
+        Event event = eventRepository.findById(eventId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Event not found with id: " + eventId
+                ));
+
+        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+
+        AppUser currentUser = userRepository.findByEmail(email)
+                .orElseThrow(() -> new AccessDeniedException(
+                        "User not found"
+                ));
+
+        EventOrganiserEntity organizer = organizerRepository
+                .findByEventIdAndUserId(eventId, currentUser.getId())
+                .orElseThrow(() -> new AccessDeniedException(
+                        "You are not an organizer of this event"
+                ));
+
+        if (organizer.getRole() != OrganiserRole.OWNER
+                && organizer.getRole() != OrganiserRole.ADMIN) {
+            throw new AccessDeniedException(
+                    "Only OWNER or ADMIN can access event sharing details"
+            );
+        }
+
+        EventAccessCode accessCode = accessCodeRepository
+                .findByEventIdAndActiveTrue(eventId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "No active access code found for this event"
+                ));
+
+        return new EventShareResponse(
+                event.getId(),
+                accessCode.getCode(),
+                frontendBaseUrl+"/join/"+accessCode.getCode(),
+                accessCode.getExpiresAt()
+        );
+
     }
 
     private String generateUniqueCode(){

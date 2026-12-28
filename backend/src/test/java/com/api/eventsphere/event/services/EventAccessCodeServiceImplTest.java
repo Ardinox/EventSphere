@@ -1,5 +1,6 @@
 package com.api.eventsphere.event.services;
 
+import com.api.eventsphere.event.dto.response.EventShareResponse;
 import com.api.eventsphere.event.entity.Event;
 import com.api.eventsphere.event.entity.EventAccessCode;
 import com.api.eventsphere.event.repositories.EventAccessCodeRepository;
@@ -317,5 +318,171 @@ class EventAccessCodeServiceImplTest {
 
         verify(accessCodeRepository)
                 .save(any(EventAccessCode.class));
+    }
+
+    @Test
+    void getShareDetailsShouldReturnShareResponseForOwner() {
+        Long eventId = 1L;
+        String email = "owner@example.com";
+        Event event = createEvent(eventId);
+        AppUser user = createUser(10L, email);
+        EventOrganiserEntity organizer = createOrganizer(event, user, OrganiserRole.OWNER);
+
+        EventAccessCode accessCode = new EventAccessCode();
+        accessCode.setEvent(event);
+        accessCode.setCode("AB12CD34");
+        accessCode.setActive(true);
+
+        mockAuthenticatedUser(email);
+
+        when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
+        when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
+        when(organizerRepository.findByEventIdAndUserId(eventId, user.getId()))
+                .thenReturn(Optional.of(organizer));
+        when(accessCodeRepository.findByEventIdAndActiveTrue(eventId))
+                .thenReturn(Optional.of(accessCode));
+
+        EventShareResponse response = accessCodeService.getShareDetails(eventId);
+
+        assertNotNull(response);
+        assertEquals(eventId, response.eventId());
+        assertEquals("http://localhost:3000/join/AB12CD34", response.shareUrl());
+        assertEquals(accessCode.getExpiresAt(), response.expiresAt());
+    }
+
+    @Test
+    void getShareDetailsShouldReturnShareResponseForAdmin() {
+        Long eventId = 2L;
+        String email = "admin@example.com";
+        Event event = createEvent(eventId);
+        AppUser user = createUser(20L, email);
+        EventOrganiserEntity organizer = createOrganizer(event, user, OrganiserRole.ADMIN);
+
+        EventAccessCode accessCode = new EventAccessCode();
+        accessCode.setEvent(event);
+        accessCode.setCode("XY98ZW76");
+        accessCode.setActive(true);
+
+        mockAuthenticatedUser(email);
+
+        when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
+        when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
+        when(organizerRepository.findByEventIdAndUserId(eventId, user.getId()))
+                .thenReturn(Optional.of(organizer));
+        when(accessCodeRepository.findByEventIdAndActiveTrue(eventId))
+                .thenReturn(Optional.of(accessCode));
+
+        EventShareResponse response = accessCodeService.getShareDetails(eventId);
+
+        assertNotNull(response);
+        assertEquals(eventId, response.eventId());
+        assertEquals("http://localhost:3000/join/XY98ZW76", response.shareUrl());
+        assertEquals(accessCode.getExpiresAt(), response.expiresAt());
+    }
+
+    @Test
+    void getShareDetailsShouldThrowWhenEventNotFound() {
+        Long eventId = 99L;
+        when(eventRepository.findById(eventId)).thenReturn(Optional.empty());
+
+        ResourceNotFoundException exception = assertThrows(
+                ResourceNotFoundException.class,
+                () -> accessCodeService.getShareDetails(eventId)
+        );
+
+        assertEquals("Event not found with id: " + eventId, exception.getMessage());
+        verifyNoInteractions(userRepository, organizerRepository, accessCodeRepository);
+    }
+
+    @Test
+    void getShareDetailsShouldThrowWhenAuthenticatedUserNotFound() {
+        Long eventId = 1L;
+        String email = "missing@example.com";
+        Event event = createEvent(eventId);
+
+        mockAuthenticatedUser(email);
+
+        when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
+        when(userRepository.findByEmail(email)).thenReturn(Optional.empty());
+
+        AccessDeniedException exception = assertThrows(
+                AccessDeniedException.class,
+                () -> accessCodeService.getShareDetails(eventId)
+        );
+
+        assertEquals("User not found", exception.getMessage());
+        verifyNoInteractions(organizerRepository, accessCodeRepository);
+    }
+
+    @Test
+    void getShareDetailsShouldThrowWhenUserIsNotOrganizer() {
+        Long eventId = 1L;
+        String email = "user@example.com";
+        Event event = createEvent(eventId);
+        AppUser user = createUser(30L, email);
+
+        mockAuthenticatedUser(email);
+
+        when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
+        when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
+        when(organizerRepository.findByEventIdAndUserId(eventId, user.getId()))
+                .thenReturn(Optional.empty());
+
+        AccessDeniedException exception = assertThrows(
+                AccessDeniedException.class,
+                () -> accessCodeService.getShareDetails(eventId)
+        );
+
+        assertEquals("You are not an organizer of this event", exception.getMessage());
+        verifyNoInteractions(accessCodeRepository);
+    }
+
+    @Test
+    void getShareDetailsShouldThrowWhenOrganizerIsNeitherOwnerNorAdmin() {
+        Long eventId = 1L;
+        String email = "staff@example.com";
+        Event event = createEvent(eventId);
+        AppUser user = createUser(40L, email);
+        EventOrganiserEntity organizer = createOrganizer(event, user, OrganiserRole.CHECK_IN_STAFF);
+
+        mockAuthenticatedUser(email);
+
+        when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
+        when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
+        when(organizerRepository.findByEventIdAndUserId(eventId, user.getId()))
+                .thenReturn(Optional.of(organizer));
+
+        AccessDeniedException exception = assertThrows(
+                AccessDeniedException.class,
+                () -> accessCodeService.getShareDetails(eventId)
+        );
+
+        assertEquals("Only OWNER or ADMIN can access event sharing details", exception.getMessage());
+        verifyNoInteractions(accessCodeRepository);
+    }
+
+    @Test
+    void getShareDetailsShouldThrowWhenNoActiveAccessCodeExists() {
+        Long eventId = 1L;
+        String email = "owner@example.com";
+        Event event = createEvent(eventId);
+        AppUser user = createUser(10L, email);
+        EventOrganiserEntity organizer = createOrganizer(event, user, OrganiserRole.OWNER);
+
+        mockAuthenticatedUser(email);
+
+        when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
+        when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
+        when(organizerRepository.findByEventIdAndUserId(eventId, user.getId()))
+                .thenReturn(Optional.of(organizer));
+        when(accessCodeRepository.findByEventIdAndActiveTrue(eventId))
+                .thenReturn(Optional.empty());
+
+        ResourceNotFoundException exception = assertThrows(
+                ResourceNotFoundException.class,
+                () -> accessCodeService.getShareDetails(eventId)
+        );
+
+        assertEquals("No active access code found for this event", exception.getMessage());
     }
 }

@@ -23,7 +23,11 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -169,5 +173,53 @@ public class EventIntegrationTest {
                 .andExpect(jsonPath("$.content.length()").value(1))
                 .andExpect(jsonPath("$.content[0].title").value("Tech Conference"))
                 .andExpect(jsonPath("$.content[0].status").value("PUBLISHED"));
+    }
+    @Test
+    void getShareDetailsAndQrCode_shouldWorkEndToEndForOwner() throws Exception {
+        String title = "Shareable Event " + UUID.randomUUID();
+
+        String requestBody = """
+                {
+                    "title": "%s",
+                    "description": "Event with share link and QR",
+                    "startDateTime": "2027-08-15T10:00:00",
+                    "endDateTime": "2027-08-15T17:00:00",
+                    "venue": "Durgapur",
+                    "capacity": 200
+                }
+                """.formatted(title);
+
+        mockMvc.perform(post("/api/v1/events")
+                        .with(user("owner@example.com"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isCreated());
+
+        Event savedEvent = eventRepository.findByTitle(title)
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Event was not saved"));
+
+        // 1. Verify share details endpoint
+        mockMvc.perform(get("/api/v1/events/{id}/share", savedEvent.getId())
+                        .with(user("owner@example.com")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.eventId").value(savedEvent.getId()))
+                .andExpect(jsonPath("$.shareUrl").exists());
+
+        // 2. Verify QR code PNG endpoint
+        mockMvc.perform(get("/api/v1/events/{id}/share/qr", savedEvent.getId())
+                        .with(user("owner@example.com")))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, CacheControl.noStore().getHeaderValue()))
+                .andExpect(result -> {
+                    byte[] body = result.getResponse().getContentAsByteArray();
+                    // Verify non-empty PNG magic bytes (0x89 0x50 0x4E 0x47)
+                    assertEquals((byte) 0x89, body[0]);
+                    assertEquals((byte) 0x50, body[1]);
+                    assertEquals((byte) 0x4E, body[2]);
+                    assertEquals((byte) 0x47, body[3]);
+                });
     }
 }

@@ -1,9 +1,11 @@
 package com.api.eventsphere.event.controllers;
 
+import com.api.eventsphere.common.qr.service.QrCodeService;
 import com.api.eventsphere.event.dto.request.CreateEventRequest;
 import com.api.eventsphere.event.dto.request.UpdateEventRequest;
 import com.api.eventsphere.event.dto.response.EventAccessCodeResponse;
 import com.api.eventsphere.event.dto.response.EventResponse;
+import com.api.eventsphere.event.dto.response.EventShareResponse;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.services.EventAccessCodeService;
 import com.api.eventsphere.event.services.EventService;
@@ -12,7 +14,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -25,11 +29,16 @@ public class EventController {
 
     private final EventService eventService;
     private final EventAccessCodeService accessCodeService;
+    private final QrCodeService qrCodeService;
+
     public EventController(
             EventService eventService,
-            EventAccessCodeService accessCodeService) {
+            EventAccessCodeService accessCodeService,
+            QrCodeService qrCodeService
+    ) {
         this.eventService = eventService;
         this.accessCodeService = accessCodeService;
+        this.qrCodeService = qrCodeService;
     }
 
     @PostMapping
@@ -114,5 +123,35 @@ public class EventController {
         return ResponseEntity.ok(
                 accessCodeService.regenerateCode(id)
         );
+    }
+
+    @GetMapping("/{id}/share")
+    public ResponseEntity<EventShareResponse> getShareDetails(
+            @PathVariable Long id
+    ){
+        return ResponseEntity.ok(
+                accessCodeService.getShareDetails(id)
+        );
+    }
+
+    @GetMapping(
+            value="/{id}/share/qr",
+            produces= MediaType.IMAGE_PNG_VALUE
+    )
+    public ResponseEntity<byte[]> getShareQrCode(
+            @PathVariable Long id
+    ){
+        EventShareResponse shareDetails = accessCodeService.getShareDetails(id);
+
+        byte[] qrImage = qrCodeService.generateQrCode(
+                shareDetails.shareUrl(),
+                400,
+                400
+        );
+
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .cacheControl(CacheControl.noStore())
+                .body(qrImage);
     }
 }

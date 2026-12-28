@@ -3,10 +3,12 @@ package com.api.eventsphere.event.controllers;
 
 import com.api.eventsphere.common.exception.GlobalExceptionHandler;
 import com.api.eventsphere.common.exception.ResourceNotFoundException;
+import com.api.eventsphere.common.qr.service.QrCodeService;
 import com.api.eventsphere.event.dto.request.CreateEventRequest;
 import com.api.eventsphere.event.dto.request.UpdateEventRequest;
 import com.api.eventsphere.event.dto.response.EventAccessCodeResponse;
 import com.api.eventsphere.event.dto.response.EventResponse;
+import com.api.eventsphere.event.dto.response.EventShareResponse;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.enums.EventVisibility;
 import com.api.eventsphere.event.services.EventAccessCodeService;
@@ -21,6 +23,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.springframework.data.domain.*;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.web.servlet.MockMvc;
@@ -40,6 +44,9 @@ class EventControllerTest {
     private EventService eventService;
 
     @Mock EventAccessCodeService accessCodeService;
+
+    @Mock
+    private QrCodeService qrCodeService;
 
     @InjectMocks
     private EventController eventController;
@@ -363,6 +370,119 @@ class EventControllerTest {
                 .andExpect(status().isForbidden());
 
         verify(accessCodeService).regenerateCode(eventId);
+    }
+
+    // Test : Retrieve share details successfully
+    @Test
+    void getShareDetails_shouldReturnOkWithShareResponse() throws Exception {
+        Long eventId = 1L;
+        EventShareResponse response = new EventShareResponse(
+                eventId,
+                "AB12CD34",
+                "http://localhost:3000/join/AB12CD34",
+                null
+        );
+
+        when(accessCodeService.getShareDetails(eventId)).thenReturn(response);
+
+        mockMvc.perform(get("/api/v1/events/{id}/share", eventId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.eventId").value(eventId))
+                .andExpect(jsonPath("$.accessCode").value("AB12CD34"))
+                .andExpect(jsonPath("$.shareUrl").value("http://localhost:3000/join/AB12CD34"));
+
+        verify(accessCodeService).getShareDetails(eventId);
+        verifyNoInteractions(qrCodeService);
+    }
+
+    // Test : Return 404 when event or active access code is not found for share details
+    @Test
+    void getShareDetails_shouldReturnNotFoundWhenEventDoesNotExist() throws Exception {
+        Long eventId = 99L;
+
+        when(accessCodeService.getShareDetails(eventId))
+                .thenThrow(new ResourceNotFoundException("Event not found with id: " + eventId));
+
+        mockMvc.perform(get("/api/v1/events/{id}/share", eventId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.message").value("Event not found with id: " + eventId));
+
+        verify(accessCodeService).getShareDetails(eventId);
+        verifyNoInteractions(qrCodeService);
+    }
+
+    // Test : Return 403 when user is not OWNER or ADMIN for share details
+    @Test
+    void getShareDetails_shouldReturnForbiddenWhenUserIsUnauthorized() throws Exception {
+        Long eventId = 1L;
+
+        when(accessCodeService.getShareDetails(eventId))
+                .thenThrow(new AccessDeniedException("Only OWNER or ADMIN can access event sharing details"));
+
+        mockMvc.perform(get("/api/v1/events/{id}/share", eventId))
+                .andExpect(status().isForbidden());
+
+        verify(accessCodeService).getShareDetails(eventId);
+        verifyNoInteractions(qrCodeService);
+    }
+
+    // Test : Retrieve QR code PNG successfully
+    @Test
+    void getShareQrCode_shouldReturnPngImageWithNoStoreCacheControl() throws Exception {
+        Long eventId = 1L;
+        String shareUrl = "http://localhost:3000/join/AB12CD34";
+        EventShareResponse shareDetails = new EventShareResponse(
+                eventId,
+                "AB12CD34",
+                shareUrl,
+                null
+        );
+        byte[] fakePngBytes = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47}; // PNG magic bytes
+
+        when(accessCodeService.getShareDetails(eventId)).thenReturn(shareDetails);
+        when(qrCodeService.generateQrCode(shareUrl, 400, 400)).thenReturn(fakePngBytes);
+
+        mockMvc.perform(get("/api/v1/events/{id}/share/qr", eventId))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, CacheControl.noStore().getHeaderValue()))
+                .andExpect(content().bytes(fakePngBytes));
+
+        verify(accessCodeService).getShareDetails(eventId);
+        verify(qrCodeService).generateQrCode(shareUrl, 400, 400);
+    }
+
+    // Test : Return 404 when event does not exist for QR code
+    @Test
+    void getShareQrCode_shouldReturnNotFoundWhenEventDoesNotExist() throws Exception {
+        Long eventId = 99L;
+
+        when(accessCodeService.getShareDetails(eventId))
+                .thenThrow(new ResourceNotFoundException("Event not found with id: " + eventId));
+
+        mockMvc.perform(get("/api/v1/events/{id}/share/qr", eventId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.message").value("Event not found with id: " + eventId));
+
+        verify(accessCodeService).getShareDetails(eventId);
+        verifyNoInteractions(qrCodeService);
+    }
+
+    // Test : Return 403 when user is unauthorized for QR code
+    @Test
+    void getShareQrCode_shouldReturnForbiddenWhenUserIsUnauthorized() throws Exception {
+        Long eventId = 1L;
+
+        when(accessCodeService.getShareDetails(eventId))
+                .thenThrow(new AccessDeniedException("Only OWNER or ADMIN can access event sharing details"));
+
+        mockMvc.perform(get("/api/v1/events/{id}/share/qr", eventId))
+                .andExpect(status().isForbidden());
+
+        verify(accessCodeService).getShareDetails(eventId);
+        verifyNoInteractions(qrCodeService);
     }
 
     // Helper method
