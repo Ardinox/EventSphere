@@ -4,10 +4,12 @@ import com.api.eventsphere.common.qr.service.QrCodeService;
 import com.api.eventsphere.event.dto.request.CreateEventRequest;
 import com.api.eventsphere.event.dto.request.UpdateEventRequest;
 import com.api.eventsphere.event.dto.response.EventAccessCodeResponse;
+import com.api.eventsphere.event.dto.response.EventJoinPreviewResponse;
 import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.dto.response.EventShareResponse;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.services.EventAccessCodeService;
+import com.api.eventsphere.event.services.EventJoinService;
 import com.api.eventsphere.event.services.EventService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -30,15 +32,18 @@ public class EventController {
     private final EventService eventService;
     private final EventAccessCodeService accessCodeService;
     private final QrCodeService qrCodeService;
+    private final EventJoinService eventJoinService;
 
     public EventController(
             EventService eventService,
             EventAccessCodeService accessCodeService,
-            QrCodeService qrCodeService
+            QrCodeService qrCodeService,
+            EventJoinService eventJoinService
     ) {
         this.eventService = eventService;
         this.accessCodeService = accessCodeService;
         this.qrCodeService = qrCodeService;
+        this.eventJoinService = eventJoinService;
     }
 
     @PostMapping
@@ -153,5 +158,14 @@ public class EventController {
                 .contentType(MediaType.IMAGE_PNG)
                 .cacheControl(CacheControl.noStore())
                 .body(qrImage);
+    }
+
+    @GetMapping("/join/{code}")
+    public ResponseEntity<EventJoinPreviewResponse> getEventPreview(
+            @PathVariable String code
+    ){
+        return ResponseEntity.ok(
+                eventJoinService.getEventPreview(code)
+        );
     }
 }

@@ -7,11 +7,13 @@ import com.api.eventsphere.common.qr.service.QrCodeService;
 import com.api.eventsphere.event.dto.request.CreateEventRequest;
 import com.api.eventsphere.event.dto.request.UpdateEventRequest;
 import com.api.eventsphere.event.dto.response.EventAccessCodeResponse;
+import com.api.eventsphere.event.dto.response.EventJoinPreviewResponse;
 import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.dto.response.EventShareResponse;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.enums.EventVisibility;
 import com.api.eventsphere.event.services.EventAccessCodeService;
+import com.api.eventsphere.event.services.EventJoinService;
 import com.api.eventsphere.event.services.EventService;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -47,6 +49,9 @@ class EventControllerTest {
 
     @Mock
     private QrCodeService qrCodeService;
+
+    @Mock
+    private EventJoinService eventJoinService;
 
     @InjectMocks
     private EventController eventController;
@@ -516,5 +521,65 @@ class EventControllerTest {
                 LocalDateTime.of(2026, 12, 19, 10, 0),
                 EventVisibility.PRIVATE
         );
+    }
+
+    // Test : Preview event by valid join code
+    @Test
+    void getEventPreview_shouldReturnEventPreview() throws Exception {
+        EventJoinPreviewResponse response = new EventJoinPreviewResponse(
+                "Tech Conference",
+                "A technology conference",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 17, 0),
+                "Durgapur",
+                EventVisibility.PRIVATE
+        );
+
+        when(eventJoinService.getEventPreview("JOIN123")).thenReturn(response);
+
+        mockMvc.perform(get("/api/v1/events/join/JOIN123"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Tech Conference"))
+                .andExpect(jsonPath("$.description").value("A technology conference"))
+                .andExpect(jsonPath("$.venue").value("Durgapur"))
+                .andExpect(jsonPath("$.visibility").value("PRIVATE"));
+
+        verify(eventJoinService).getEventPreview("JOIN123");
+    }
+
+    // Test : Propagate 404 when join code is invalid, inactive, or expired
+    @Test
+    void getEventPreview_shouldReturnNotFoundForInvalidOrExpiredCode() throws Exception {
+        when(eventJoinService.getEventPreview("BADCODE"))
+                .thenThrow(new ResourceNotFoundException("Invalid or inactive event access code"));
+
+        mockMvc.perform(get("/api/v1/events/join/BADCODE"))
+                .andExpect(status().isNotFound());
+
+        verify(eventJoinService).getEventPreview("BADCODE");
+    }
+
+    // Test : Propagate 400 when join code is blank
+    @Test
+    void getEventPreview_shouldReturnBadRequestForBlankCode() throws Exception {
+        when(eventJoinService.getEventPreview(" "))
+                .thenThrow(new IllegalArgumentException("Access code must not be null or blank"));
+
+        mockMvc.perform(get("/api/v1/events/join/{code}", " "))
+                .andExpect(status().isBadRequest());
+
+        verify(eventJoinService).getEventPreview(" ");
+    }
+
+    // Test : Propagate 409 when event is not published
+    @Test
+    void getEventPreview_shouldReturnConflictWhenEventNotPublished() throws Exception {
+        when(eventJoinService.getEventPreview("DRAFTCODE"))
+                .thenThrow(new IllegalStateException("This event is not currently available for joining"));
+
+        mockMvc.perform(get("/api/v1/events/join/DRAFTCODE"))
+                .andExpect(status().isConflict());
+
+        verify(eventJoinService).getEventPreview("DRAFTCODE");
     }
 }
