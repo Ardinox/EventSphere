@@ -1,0 +1,431 @@
+package com.api.eventsphere.event.services;
+
+import com.api.eventsphere.common.exception.ResourceNotFoundException;
+import com.api.eventsphere.event.dto.response.EventRegistrationResponse;
+import com.api.eventsphere.event.entity.Event;
+import com.api.eventsphere.event.entity.EventAccessCode;
+import com.api.eventsphere.event.entity.EventRegistration;
+import com.api.eventsphere.event.enums.EventStatus;
+import com.api.eventsphere.event.enums.EventVisibility;
+import com.api.eventsphere.event.enums.RegistrationStatus;
+import com.api.eventsphere.event.enums.VerificationStatus;
+import com.api.eventsphere.event.repositories.EventAccessCodeRepository;
+import com.api.eventsphere.event.repositories.EventOrganizerRepository;
+import com.api.eventsphere.event.repositories.EventRegistrationRepository;
+import com.api.eventsphere.event.repositories.EventRepository;
+import com.api.eventsphere.user.entities.AppUser;
+import com.api.eventsphere.user.repositories.UserRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class EventRegistrationServiceImplTest {
+
+    // 8-char codes strictly from "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" (no I, O, 0, 1)
+    private static final String VALID_CODE = "ABCDEF23";
+    private static final String EXPIRED_CODE = "EXPRD234";
+    private static final String OTHER_EVENT_CODE = "OTHER234";
+    private static final String INVALID_CODE = "WRONG234";
+
+    @Mock
+    private EventRegistrationRepository registrationRepository;
+
+    @Mock
+    private EventRepository eventRepository;
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private EventOrganizerRepository organizerRepository;
+
+    @Mock
+    private EventAccessCodeRepository accessCodeRepository;
+
+    @InjectMocks
+    private EventRegistrationServiceImpl registrationService;
+
+    private AppUser testUser;
+    private Event publishedEvent;
+
+    @BeforeEach
+    void setUp() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("user@example.com", null, List.of())
+        );
+
+        testUser = new AppUser();
+        testUser.setId(10L);
+        testUser.setEmail("user@example.com");
+        testUser.setFullName("Test User");
+
+        publishedEvent = new Event();
+        publishedEvent.setId(1L);
+        publishedEvent.setTitle("Tech Conference");
+        publishedEvent.setStatus(EventStatus.PUBLISHED);
+        publishedEvent.setVisibility(EventVisibility.PUBLIC);
+        publishedEvent.setCapacity(100);
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private EventRegistration createRegistration(Long id, RegistrationStatus status) {
+        EventRegistration registration = new EventRegistration();
+        registration.setId(id);
+        registration.setEvent(publishedEvent);
+        registration.setUser(testUser);
+        registration.setRegistrationStatus(status);
+        registration.setVerificationStatus(VerificationStatus.NOT_REQUIRED);
+        registration.setRegisteredAt(LocalDateTime.of(2027, 8, 15, 10, 0));
+        return registration;
+    }
+
+    private EventAccessCode createAccessCode(Event event, String code, LocalDateTime expiresAt) {
+        EventAccessCode accessCode = new EventAccessCode();
+        accessCode.setEvent(event);
+        accessCode.setCode(code);
+        accessCode.setActive(true);
+        accessCode.setExpiresAt(expiresAt);
+        return accessCode;
+    }
+
+    @Test
+    void registerForEvent_shouldCreateActiveRegistrationForNewUser() {
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+        when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.empty());
+        when(registrationRepository.countByEventIdAndRegistrationStatus(1L, RegistrationStatus.ACTIVE))
+                .thenReturn(0L);
+        when(registrationRepository.save(any(EventRegistration.class))).thenAnswer(invocation -> {
+            EventRegistration saved = invocation.getArgument(0);
+            saved.setId(100L);
+            return saved;
+        });
+
+        EventRegistrationResponse response = registrationService.registerForEvent(1L, null);
+
+        assertNotNull(response);
+        assertEquals(100L, response.id());
+        assertEquals(1L, response.eventId());
+        assertEquals(10L, response.userId());
+        assertEquals(RegistrationStatus.ACTIVE, response.registrationStatus());
+        assertEquals(VerificationStatus.NOT_REQUIRED, response.verificationStatus());
+        verify(eventRepository).findByIdForUpdate(1L);
+        verify(eventRepository, never()).findById(anyLong());
+        verify(registrationRepository).save(any(EventRegistration.class));
+    }
+
+    @Test
+    void registerForEvent_shouldRegisterForPrivateEventWithValidCode() {
+        publishedEvent.setVisibility(EventVisibility.PRIVATE);
+        EventAccessCode accessCode = createAccessCode(publishedEvent, VALID_CODE, LocalDateTime.now().plusDays(1));
+
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+        when(accessCodeRepository.findByCodeAndActiveTrue(VALID_CODE)).thenReturn(Optional.of(accessCode));
+        when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.empty());
+        when(registrationRepository.countByEventIdAndRegistrationStatus(1L, RegistrationStatus.ACTIVE))
+                .thenReturn(0L);
+        when(registrationRepository.save(any(EventRegistration.class))).thenAnswer(invocation -> {
+            EventRegistration saved = invocation.getArgument(0);
+            saved.setId(100L);
+            return saved;
+        });
+
+        EventRegistrationResponse response = registrationService.registerForEvent(1L, VALID_CODE);
+
+        assertNotNull(response);
+        assertEquals(100L, response.id());
+        assertEquals(RegistrationStatus.ACTIVE, response.registrationStatus());
+        verify(accessCodeRepository).findByCodeAndActiveTrue(VALID_CODE);
+    }
+
+    @Test
+    void registerForEvent_shouldThrowAccessDeniedWhenPrivateEventCodeMissing() {
+        publishedEvent.setVisibility(EventVisibility.PRIVATE);
+
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+
+        AccessDeniedException ex = assertThrows(
+                AccessDeniedException.class,
+                () -> registrationService.registerForEvent(1L, null)
+        );
+
+        assertEquals("A valid event access code is required", ex.getMessage());
+        verifyNoInteractions(registrationRepository);
+    }
+
+    @Test
+    void registerForEvent_shouldThrowAccessDeniedWhenAccessCodeInvalid() {
+        publishedEvent.setVisibility(EventVisibility.PRIVATE);
+
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+        when(accessCodeRepository.findByCodeAndActiveTrue(INVALID_CODE)).thenReturn(Optional.empty());
+
+        AccessDeniedException ex = assertThrows(
+                AccessDeniedException.class,
+                () -> registrationService.registerForEvent(1L, INVALID_CODE)
+        );
+
+        assertEquals("Invalid event access code", ex.getMessage());
+        verifyNoInteractions(registrationRepository);
+    }
+
+    @Test
+    void registerForEvent_shouldThrowAccessDeniedWhenAccessCodeExpired() {
+        publishedEvent.setVisibility(EventVisibility.PRIVATE);
+        EventAccessCode expired = createAccessCode(publishedEvent, EXPIRED_CODE, LocalDateTime.now().minusDays(1));
+
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+        when(accessCodeRepository.findByCodeAndActiveTrue(EXPIRED_CODE)).thenReturn(Optional.of(expired));
+
+        AccessDeniedException ex = assertThrows(
+                AccessDeniedException.class,
+                () -> registrationService.registerForEvent(1L, EXPIRED_CODE)
+        );
+
+        assertEquals("Event access code has expired", ex.getMessage());
+        verifyNoInteractions(registrationRepository);
+    }
+
+    @Test
+    void registerForEvent_shouldThrowAccessDeniedWhenCodeBelongsToAnotherEvent() {
+        publishedEvent.setVisibility(EventVisibility.PRIVATE);
+        Event otherEvent = new Event();
+        otherEvent.setId(2L);
+        EventAccessCode otherCode = createAccessCode(otherEvent, OTHER_EVENT_CODE, LocalDateTime.now().plusDays(1));
+
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+        when(accessCodeRepository.findByCodeAndActiveTrue(OTHER_EVENT_CODE)).thenReturn(Optional.of(otherCode));
+
+        AccessDeniedException ex = assertThrows(
+                AccessDeniedException.class,
+                () -> registrationService.registerForEvent(1L, OTHER_EVENT_CODE)
+        );
+
+        assertEquals("Invalid event access code", ex.getMessage());
+        verifyNoInteractions(registrationRepository);
+    }
+
+    @Test
+    void registerForEvent_shouldThrowConflictWhenUserRegistersAgain() {
+        EventRegistration existing = createRegistration(100L, RegistrationStatus.ACTIVE);
+
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+        when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.of(existing));
+
+        IllegalStateException ex = assertThrows(
+                IllegalStateException.class,
+                () -> registrationService.registerForEvent(1L, null)
+        );
+
+        assertEquals("You are already registered for this event", ex.getMessage());
+        verify(eventRepository).findByIdForUpdate(1L);
+        verify(registrationRepository, never()).save(any());
+    }
+
+    @Test
+    void registerForEvent_shouldThrowConflictForDraftEvent() {
+        publishedEvent.setStatus(EventStatus.DRAFT);
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+
+        IllegalStateException ex = assertThrows(
+                IllegalStateException.class,
+                () -> registrationService.registerForEvent(1L, null)
+        );
+
+        assertEquals("Only published events can accept registrations", ex.getMessage());
+        verify(eventRepository).findByIdForUpdate(1L);
+        verifyNoInteractions(registrationRepository);
+    }
+
+    @Test
+    void registerForEvent_shouldThrowConflictForCancelledEvent() {
+        publishedEvent.setStatus(EventStatus.CANCELLED);
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+
+        IllegalStateException ex = assertThrows(
+                IllegalStateException.class,
+                () -> registrationService.registerForEvent(1L, null)
+        );
+
+        assertEquals("Only published events can accept registrations", ex.getMessage());
+        verify(eventRepository).findByIdForUpdate(1L);
+        verifyNoInteractions(registrationRepository);
+    }
+
+    @Test
+    void registerForEvent_shouldThrowConflictForFullEvent() {
+        publishedEvent.setCapacity(2);
+
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+        when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.empty());
+        when(registrationRepository.countByEventIdAndRegistrationStatus(1L, RegistrationStatus.ACTIVE))
+                .thenReturn(2L);
+
+        IllegalStateException ex = assertThrows(
+                IllegalStateException.class,
+                () -> registrationService.registerForEvent(1L, null)
+        );
+
+        assertEquals("Event capacity has been reached", ex.getMessage());
+        verify(eventRepository).findByIdForUpdate(1L);
+        verify(registrationRepository, never()).save(any());
+    }
+
+    @Test
+    void registerForEvent_shouldThrowConflictWhenOrganiserTriesToRegister() {
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(true);
+
+        IllegalStateException ex = assertThrows(
+                IllegalStateException.class,
+                () -> registrationService.registerForEvent(1L, null)
+        );
+
+        assertEquals("Organisers cannot register for their own event", ex.getMessage());
+        verify(eventRepository).findByIdForUpdate(1L);
+        verifyNoInteractions(registrationRepository);
+    }
+
+    @Test
+    void registerForEvent_shouldReactivateCancelledRegistration() {
+        EventRegistration cancelled = createRegistration(100L, RegistrationStatus.CANCELED);
+
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+        when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.of(cancelled));
+        when(registrationRepository.countByEventIdAndRegistrationStatus(1L, RegistrationStatus.ACTIVE))
+                .thenReturn(5L);
+        when(registrationRepository.save(cancelled)).thenReturn(cancelled);
+
+        EventRegistrationResponse response = registrationService.registerForEvent(1L, null);
+
+        assertEquals(RegistrationStatus.ACTIVE, response.registrationStatus());
+        assertEquals(RegistrationStatus.ACTIVE, cancelled.getRegistrationStatus());
+        verify(eventRepository).findByIdForUpdate(1L);
+        verify(registrationRepository).save(cancelled);
+    }
+
+    @Test
+    void registerForEvent_shouldThrowNotFoundWhenEventDoesNotExist() {
+        when(eventRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
+
+        ResourceNotFoundException ex = assertThrows(
+                ResourceNotFoundException.class,
+                () -> registrationService.registerForEvent(99L, null)
+        );
+
+        assertEquals("Event not found", ex.getMessage());
+        verify(eventRepository).findByIdForUpdate(99L);
+        verifyNoInteractions(registrationRepository);
+    }
+
+    @Test
+    void getMyRegistration_shouldReturnRegistration() {
+        EventRegistration existing = createRegistration(100L, RegistrationStatus.ACTIVE);
+
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.of(existing));
+
+        EventRegistrationResponse response = registrationService.getMyRegistration(1L);
+
+        assertNotNull(response);
+        assertEquals(100L, response.id());
+        assertEquals(1L, response.eventId());
+        assertEquals(RegistrationStatus.ACTIVE, response.registrationStatus());
+    }
+
+    @Test
+    void cancelRegistration_shouldSetStatusToCancelled() {
+        EventRegistration existing = createRegistration(100L, RegistrationStatus.ACTIVE);
+
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.of(existing));
+
+        registrationService.cancelRegistration(1L);
+
+        assertEquals(RegistrationStatus.CANCELED, existing.getRegistrationStatus());
+        verify(registrationRepository).save(existing);
+    }
+
+    @Test
+    void cancelRegistration_shouldThrowConflictWhenCancellingTwice() {
+        EventRegistration existing = createRegistration(100L, RegistrationStatus.CANCELED);
+
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.of(existing));
+
+        IllegalStateException ex = assertThrows(
+                IllegalStateException.class,
+                () -> registrationService.cancelRegistration(1L)
+        );
+
+        assertEquals("Registration is already cancelled", ex.getMessage());
+        verify(registrationRepository, never()).save(any());
+    }
+
+    @Test
+    void getMyRegistrations_shouldReturnListForOrganiser() {
+        EventRegistration existing = createRegistration(100L, RegistrationStatus.ACTIVE);
+
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(true);
+        when(registrationRepository.findByEventId(1L)).thenReturn(List.of(existing));
+
+        List<EventRegistrationResponse> responses = registrationService.getMyRegistrations(1L);
+
+        assertEquals(1, responses.size());
+        assertEquals(100L, responses.get(0).id());
+        verify(registrationRepository).findByEventId(1L);
+    }
+
+    @Test
+    void getMyRegistrations_shouldThrowAccessDeniedForUnrelatedUser() {
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+
+        AccessDeniedException ex = assertThrows(
+                AccessDeniedException.class,
+                () -> registrationService.getMyRegistrations(1L)
+        );
+
+        assertEquals("You are not an organiser of this event", ex.getMessage());
+        verify(registrationRepository, never()).findByEventId(anyLong());
+    }
+}

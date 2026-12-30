@@ -13,6 +13,7 @@ import org.springframework.security.authentication.dao.DaoAuthenticationProvider
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -20,6 +21,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
+@EnableWebSecurity
 public class SecurityConfig {
 
     @Bean
@@ -47,6 +49,10 @@ public class SecurityConfig {
                                 "/api/v1/users/register",
                                 "/api/v1/users/login"
                         ).permitAll()
+                        .requestMatchers(
+                                "/api/v1/events/*/registrations",
+                                "/api/v1/events/*/registrations/**"
+                        ).authenticated()
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/v1/events",

@@ -1,0 +1,169 @@
+package com.api.eventsphere.event.controllers;
+
+import com.api.eventsphere.config.SecurityConfig;
+import com.api.eventsphere.event.dto.response.EventRegistrationResponse;
+import com.api.eventsphere.event.services.EventRegistrationService;
+import com.api.eventsphere.user.security.AppUserDetailsService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.List;
+
+import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@WebMvcTest(EventRegistrationController.class)
+@Import(SecurityConfig.class)
+class EventRegistrationControllerTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private EventRegistrationService registrationService;
+
+    @MockitoBean
+    private AppUserDetailsService userDetailsService;
+
+    @MockitoBean
+    private PasswordEncoder passwordEncoder;
+
+    @MockitoBean
+    private JwtDecoder jwtDecoder;
+
+    private static final Long EVENT_ID = 1L;
+
+    @Test
+    void register_authenticatedPublicEvent_returns201() throws Exception {
+        EventRegistrationResponse response = mock(EventRegistrationResponse.class);
+        when(registrationService.registerForEvent(EVENT_ID, null)).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/events/{eventId}/registrations", EVENT_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void register_validAccessCode_returns201() throws Exception {
+        EventRegistrationResponse response = mock(EventRegistrationResponse.class);
+        when(registrationService.registerForEvent(EVENT_ID, "ABCDEF23")).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/events/{eventId}/registrations", EVENT_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"accessCode": "ABCDEF23"}
+                                """))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void register_missingAccessCodeForPrivateEvent_returns403() throws Exception {
+        when(registrationService.registerForEvent(EVENT_ID, null))
+                .thenThrow(new AccessDeniedException("Access code required"));
+
+        mockMvc.perform(post("/api/v1/events/{eventId}/registrations", EVENT_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void register_invalidOrExpiredAccessCode_returns403() throws Exception {
+        when(registrationService.registerForEvent(EVENT_ID, "EXPRD234"))
+                .thenThrow(new AccessDeniedException("Invalid or expired access code"));
+
+        mockMvc.perform(post("/api/v1/events/{eventId}/registrations", EVENT_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"accessCode": "EXPRD234"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void register_codeBelongingToAnotherEvent_returns403() throws Exception {
+        when(registrationService.registerForEvent(EVENT_ID, "EVENT234"))
+                .thenThrow(new AccessDeniedException("Access code does not belong to this event"));
+
+        mockMvc.perform(post("/api/v1/events/{eventId}/registrations", EVENT_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"accessCode": "EVENT234"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void register_unauthenticated_returns401() throws Exception {
+        mockMvc.perform(post("/api/v1/events/{eventId}/registrations", EVENT_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(registrationService);
+    }
+
+    @Test
+    void getMyRegistration_authenticated_returns200() throws Exception {
+        EventRegistrationResponse response = mock(EventRegistrationResponse.class);
+        when(registrationService.getMyRegistration(EVENT_ID)).thenReturn(response);
+
+        mockMvc.perform(get("/api/v1/events/{eventId}/registrations/me", EVENT_ID)
+                        .with(jwt()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void cancelRegistration_authenticated_returns200EmptyBody() throws Exception {
+        mockMvc.perform(delete("/api/v1/events/{eventId}/registrations/me", EVENT_ID)
+                        .with(jwt()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(""));
+
+        verify(registrationService).cancelRegistration(EVENT_ID);
+    }
+
+    @Test
+    void getEventRegistrations_unrelatedUser_returns403() throws Exception {
+        when(registrationService.getMyRegistrations(EVENT_ID))
+                .thenThrow(new AccessDeniedException("Not authorised to view registrations"));
+
+        mockMvc.perform(get("/api/v1/events/{eventId}/registrations", EVENT_ID)
+                        .with(jwt()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void getEventRegistrations_authorisedOrganiser_returns200() throws Exception {
+        when(registrationService.getMyRegistrations(EVENT_ID))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/v1/events/{eventId}/registrations", EVENT_ID)
+                        .with(jwt()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void getEventRegistrations_unauthenticated_returns401() throws Exception {
+        mockMvc.perform(get("/api/v1/events/{eventId}/registrations", EVENT_ID))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(registrationService);
+    }
+}

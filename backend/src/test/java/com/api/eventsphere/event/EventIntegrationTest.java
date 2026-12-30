@@ -1,8 +1,10 @@
 package com.api.eventsphere.event;
 
 import com.api.eventsphere.event.entity.Event;
+import com.api.eventsphere.event.entity.EventAccessCode;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.enums.EventVisibility;
+import com.api.eventsphere.event.repositories.EventAccessCodeRepository;
 import com.api.eventsphere.event.repositories.EventRepository;
 import com.api.eventsphere.user.entities.AppUser;
 import com.api.eventsphere.user.repositories.UserRepository;
@@ -48,6 +50,9 @@ public class EventIntegrationTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private EventAccessCodeRepository accessCodeRepository;
 
     private AppUser testUser;
 
@@ -221,5 +226,39 @@ public class EventIntegrationTest {
                     assertEquals((byte) 0x4E, body[2]);
                     assertEquals((byte) 0x47, body[3]);
                 });
+    }
+
+    @Test
+    void anonymousUser_canPreviewPublishedPrivateEventByCode_butNotById() throws Exception {
+        Event privateEvent = new Event();
+        privateEvent.setTitle("Published Private Event");
+        privateEvent.setDescription("Accessible only via valid join code");
+        privateEvent.setStartDateTime(LocalDateTime.of(2027, 8, 15, 10, 0));
+        privateEvent.setEndDateTime(LocalDateTime.of(2027, 8, 15, 17, 0));
+        privateEvent.setVenue("Durgapur");
+        privateEvent.setCapacity(50);
+        privateEvent.setStatus(EventStatus.PUBLISHED);
+        privateEvent.setVisibility(EventVisibility.PRIVATE);
+        privateEvent.setCreatedBy(testUser);
+        privateEvent = eventRepository.save(privateEvent);
+
+        EventAccessCode accessCode = new EventAccessCode();
+        accessCode.setCode("P8RVJ46K");
+        accessCode.setEvent(privateEvent);
+        accessCode.setActive(true);
+        accessCode.setExpiresAt(LocalDateTime.now().plusDays(1));
+        accessCodeRepository.save(accessCode);
+
+        // 1. Anonymous user CAN preview the published private event using its valid code
+        mockMvc.perform(get("/api/v1/events/join/{code}", "P8RVJ46K"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Published Private Event"))
+                .andExpect(jsonPath("$.description").value("Accessible only via valid join code"))
+                .andExpect(jsonPath("$.venue").value("Durgapur"))
+                .andExpect(jsonPath("$.visibility").value("PRIVATE"));
+
+        // 2. Same anonymous user CANNOT retrieve it via the ordinary event-by-ID endpoint
+        mockMvc.perform(get("/api/v1/events/{id}", privateEvent.getId()))
+                .andExpect(status().isForbidden());
     }
 }

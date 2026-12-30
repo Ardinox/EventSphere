@@ -32,7 +32,7 @@ public class EventAccessCode {
     @Column(nullable = false, unique = true, length = 8)
     private String code;
 
-    @Column(nullable = false, unique = true, length = 8)
+    @Column(nullable = false)
     private boolean active=true;
 
     @Column(name = "created_at", nullable = false, updatable = false)

@@ -1,0 +1,59 @@
+package com.api.eventsphere.event.controllers;
+
+import com.api.eventsphere.event.dto.request.RegisterForEventRequest;
+import com.api.eventsphere.event.dto.response.EventRegistrationResponse;
+import com.api.eventsphere.event.services.EventRegistrationService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/v1/events/{eventId}/registrations")
+public class EventRegistrationController {
+
+    private final EventRegistrationService registrationService;
+
+    public EventRegistrationController(
+            EventRegistrationService registrationService) {
+        this.registrationService = registrationService;
+    }
+
+    // Register the authenticated user
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public EventRegistrationResponse register(
+            @PathVariable Long eventId,
+            @Valid @RequestBody RegisterForEventRequest request) {
+
+        return registrationService.registerForEvent(
+                eventId,
+                request.accessCode()
+        );
+    }
+
+    // Get the authenticated user's registration
+    @GetMapping("/me")
+    public EventRegistrationResponse getMyRegistration(
+            @PathVariable Long eventId) {
+
+        return registrationService.getMyRegistration(eventId);
+    }
+
+    // Cancel the authenticated user's registration
+    @DeleteMapping("/me")
+    public void cancelRegistration(
+            @PathVariable Long eventId) {
+
+        registrationService.cancelRegistration(eventId);
+    }
+
+    // Organiser view
+    @GetMapping
+    public List<EventRegistrationResponse> getEventRegistrations(
+            @PathVariable Long eventId) {
+
+        return registrationService.getMyRegistrations(eventId);
+    }
+}
