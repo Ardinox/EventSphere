@@ -1,7 +1,9 @@
 package com.api.eventsphere.event.controllers;
 
+import com.api.eventsphere.common.exception.ResourceNotFoundException;
 import com.api.eventsphere.config.SecurityConfig;
 import com.api.eventsphere.event.dto.response.EventRegistrationResponse;
+import com.api.eventsphere.event.enums.VerificationStatus;
 import com.api.eventsphere.event.services.EventRegistrationService;
 import com.api.eventsphere.user.security.AppUserDetailsService;
 import org.junit.jupiter.api.Test;
@@ -42,6 +44,7 @@ class EventRegistrationControllerTest {
     private JwtDecoder jwtDecoder;
 
     private static final Long EVENT_ID = 1L;
+    private static final Long REGISTRATION_ID = 10L;
 
     @Test
     void register_authenticatedPublicEvent_returns201() throws Exception {
@@ -162,6 +165,117 @@ class EventRegistrationControllerTest {
     @Test
     void getEventRegistrations_unauthenticated_returns401() throws Exception {
         mockMvc.perform(get("/api/v1/events/{eventId}/registrations", EVENT_ID))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(registrationService);
+    }
+
+    @Test
+    void updateVerification_validVerifiedStatus_returns200() throws Exception {
+        EventRegistrationResponse response = mock(EventRegistrationResponse.class);
+        when(registrationService.updateVerificationStatus(
+                EVENT_ID, REGISTRATION_ID, VerificationStatus.VERIFIED
+        )).thenReturn(response);
+
+        mockMvc.perform(patch("/api/v1/events/{eventId}/registrations/{registrationId}/verification",
+                        EVENT_ID, REGISTRATION_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"verificationStatus": "VERIFIED"}
+                                """))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void updateVerification_validRejectedStatus_returns200() throws Exception {
+        EventRegistrationResponse response = mock(EventRegistrationResponse.class);
+        when(registrationService.updateVerificationStatus(
+                EVENT_ID, REGISTRATION_ID, VerificationStatus.REJECTED
+        )).thenReturn(response);
+
+        mockMvc.perform(patch("/api/v1/events/{eventId}/registrations/{registrationId}/verification",
+                        EVENT_ID, REGISTRATION_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"verificationStatus": "REJECTED"}
+                                """))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void updateVerification_unauthorizedRoleOrUnrelatedUser_returns403() throws Exception {
+        when(registrationService.updateVerificationStatus(
+                EVENT_ID, REGISTRATION_ID, VerificationStatus.VERIFIED
+        )).thenThrow(new AccessDeniedException("Not authorised to verify registrations"));
+
+        mockMvc.perform(patch("/api/v1/events/{eventId}/registrations/{registrationId}/verification",
+                        EVENT_ID, REGISTRATION_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"verificationStatus": "VERIFIED"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void updateVerification_registrationBelongsToAnotherEvent_returns404() throws Exception {
+        when(registrationService.updateVerificationStatus(
+                EVENT_ID, REGISTRATION_ID, VerificationStatus.VERIFIED
+        )).thenThrow(new ResourceNotFoundException("Registration not found for this event"));
+
+        mockMvc.perform(patch("/api/v1/events/{eventId}/registrations/{registrationId}/verification",
+                        EVENT_ID, REGISTRATION_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"verificationStatus": "VERIFIED"}
+                                """))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void updateVerification_invalidRegistrationState_returns409() throws Exception {
+        when(registrationService.updateVerificationStatus(
+                EVENT_ID, REGISTRATION_ID, VerificationStatus.VERIFIED
+        )).thenThrow(new IllegalStateException("Only Pending registrations can be reviewed"));
+
+        mockMvc.perform(patch("/api/v1/events/{eventId}/registrations/{registrationId}/verification",
+                        EVENT_ID, REGISTRATION_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"verificationStatus": "VERIFIED"}
+                                """))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void updateVerification_invalidStatusPending_returns400() throws Exception {
+        when(registrationService.updateVerificationStatus(
+                EVENT_ID, REGISTRATION_ID, VerificationStatus.PENDING
+        )).thenThrow(new IllegalArgumentException("Verification status must be VERIFIED or REJECTED"));
+
+        mockMvc.perform(patch("/api/v1/events/{eventId}/registrations/{registrationId}/verification",
+                        EVENT_ID, REGISTRATION_ID)
+                        .with(jwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"verificationStatus": "PENDING"}
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void updateVerification_unauthenticated_returns401() throws Exception {
+        mockMvc.perform(patch("/api/v1/events/{eventId}/registrations/{registrationId}/verification",
+                        EVENT_ID, REGISTRATION_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"verificationStatus": "VERIFIED"}
+                                """))
                 .andExpect(status().isUnauthorized());
 
         verifyNoInteractions(registrationService);

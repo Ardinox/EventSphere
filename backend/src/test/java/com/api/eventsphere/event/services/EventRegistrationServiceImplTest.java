@@ -4,11 +4,9 @@ import com.api.eventsphere.common.exception.ResourceNotFoundException;
 import com.api.eventsphere.event.dto.response.EventRegistrationResponse;
 import com.api.eventsphere.event.entity.Event;
 import com.api.eventsphere.event.entity.EventAccessCode;
+import com.api.eventsphere.event.entity.EventOrganiserEntity;
 import com.api.eventsphere.event.entity.EventRegistration;
-import com.api.eventsphere.event.enums.EventStatus;
-import com.api.eventsphere.event.enums.EventVisibility;
-import com.api.eventsphere.event.enums.RegistrationStatus;
-import com.api.eventsphere.event.enums.VerificationStatus;
+import com.api.eventsphere.event.enums.*;
 import com.api.eventsphere.event.repositories.EventAccessCodeRepository;
 import com.api.eventsphere.event.repositories.EventOrganizerRepository;
 import com.api.eventsphere.event.repositories.EventRegistrationRepository;
@@ -81,6 +79,7 @@ class EventRegistrationServiceImplTest {
         publishedEvent.setStatus(EventStatus.PUBLISHED);
         publishedEvent.setVisibility(EventVisibility.PUBLIC);
         publishedEvent.setCapacity(100);
+        publishedEvent.setRegistrationVerificationMode(RegistrationVerificationMode.NONE);
     }
 
     @AfterEach
@@ -106,6 +105,23 @@ class EventRegistrationServiceImplTest {
         accessCode.setActive(true);
         accessCode.setExpiresAt(expiresAt);
         return accessCode;
+    }
+
+    private void stubOrganiserRole(OrganiserRole role) {
+        EventOrganiserEntity organiser = new EventOrganiserEntity();
+        organiser.setEvent(publishedEvent);
+        organiser.setUser(testUser);
+        organiser.setRole(role);
+
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.findByEventIdAndUserId(1L, 10L))
+                .thenReturn(Optional.of(organiser));
+    }
+
+    private EventRegistration createPendingRegistration(Long id) {
+        EventRegistration registration = createRegistration(id, RegistrationStatus.ACTIVE);
+        registration.setVerificationStatus(VerificationStatus.PENDING);
+        return registration;
     }
 
     @Test
@@ -324,7 +340,7 @@ class EventRegistrationServiceImplTest {
 
     @Test
     void registerForEvent_shouldReactivateCancelledRegistration() {
-        EventRegistration cancelled = createRegistration(100L, RegistrationStatus.CANCELED);
+        EventRegistration cancelled = createRegistration(100L, RegistrationStatus.CANCELLED);
 
         when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
         when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
@@ -380,13 +396,13 @@ class EventRegistrationServiceImplTest {
 
         registrationService.cancelRegistration(1L);
 
-        assertEquals(RegistrationStatus.CANCELED, existing.getRegistrationStatus());
+        assertEquals(RegistrationStatus.CANCELLED, existing.getRegistrationStatus());
         verify(registrationRepository).save(existing);
     }
 
     @Test
     void cancelRegistration_shouldThrowConflictWhenCancellingTwice() {
-        EventRegistration existing = createRegistration(100L, RegistrationStatus.CANCELED);
+        EventRegistration existing = createRegistration(100L, RegistrationStatus.CANCELLED);
 
         when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
         when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.of(existing));
@@ -427,5 +443,192 @@ class EventRegistrationServiceImplTest {
 
         assertEquals("You are not an organiser of this event", ex.getMessage());
         verify(registrationRepository, never()).findByEventId(anyLong());
+    }
+
+    @Test
+    void updateVerificationStatus_ownerVerifiesPending_succeedsAndRemainsActive() {
+        EventRegistration pending = createPendingRegistration(100L);
+        stubOrganiserRole(OrganiserRole.OWNER);
+        when(registrationRepository.findById(100L)).thenReturn(Optional.of(pending));
+        when(registrationRepository.save(pending)).thenReturn(pending);
+
+        EventRegistrationResponse response = registrationService.updateVerificationStatus(
+                1L, 100L, VerificationStatus.VERIFIED
+        );
+
+        assertEquals(VerificationStatus.VERIFIED, pending.getVerificationStatus());
+        assertEquals(RegistrationStatus.ACTIVE, pending.getRegistrationStatus());
+        assertEquals(VerificationStatus.VERIFIED, response.verificationStatus());
+        assertEquals(RegistrationStatus.ACTIVE, response.registrationStatus());
+        verify(registrationRepository).save(pending);
+    }
+
+    @Test
+    void updateVerificationStatus_adminRejectsPending_succeedsAndRemainsActive() {
+        EventRegistration pending = createPendingRegistration(100L);
+        stubOrganiserRole(OrganiserRole.ADMIN);
+        when(registrationRepository.findById(100L)).thenReturn(Optional.of(pending));
+        when(registrationRepository.save(pending)).thenReturn(pending);
+
+        EventRegistrationResponse response = registrationService.updateVerificationStatus(
+                1L, 100L, VerificationStatus.REJECTED
+        );
+
+        assertEquals(VerificationStatus.REJECTED, pending.getVerificationStatus());
+        assertEquals(RegistrationStatus.ACTIVE, pending.getRegistrationStatus());
+        assertEquals(VerificationStatus.REJECTED, response.verificationStatus());
+        assertEquals(RegistrationStatus.ACTIVE, response.registrationStatus());
+        verify(registrationRepository).save(pending);
+    }
+
+    @Test
+    void updateVerificationStatus_registrationManagerVerifiesPending_succeedsAndRemainsActive() {
+        EventRegistration pending = createPendingRegistration(100L);
+        stubOrganiserRole(OrganiserRole.REGISTRATION_MANAGER);
+        when(registrationRepository.findById(100L)).thenReturn(Optional.of(pending));
+        when(registrationRepository.save(pending)).thenReturn(pending);
+
+        EventRegistrationResponse response = registrationService.updateVerificationStatus(
+                1L, 100L, VerificationStatus.VERIFIED
+        );
+
+        assertEquals(VerificationStatus.VERIFIED, pending.getVerificationStatus());
+        assertEquals(RegistrationStatus.ACTIVE, pending.getRegistrationStatus());
+        assertEquals(VerificationStatus.VERIFIED, response.verificationStatus());
+        assertEquals(RegistrationStatus.ACTIVE, response.registrationStatus());
+        verify(registrationRepository).save(pending);
+    }
+
+    @Test
+    void updateVerificationStatus_checkInStaff_throwsAccessDenied() {
+        stubOrganiserRole(OrganiserRole.CHECK_IN_STAFF);
+
+        assertThrows(AccessDeniedException.class, () ->
+                registrationService.updateVerificationStatus(1L, 100L, VerificationStatus.VERIFIED)
+        );
+        verify(registrationRepository, never()).save(any());
+    }
+
+    @Test
+    void updateVerificationStatus_unrelatedUser_throwsAccessDenied() {
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.empty());
+
+        assertThrows(AccessDeniedException.class, () ->
+                registrationService.updateVerificationStatus(1L, 100L, VerificationStatus.VERIFIED)
+        );
+        verify(registrationRepository, never()).save(any());
+    }
+
+    @Test
+    void updateVerificationStatus_registrationBelongsToAnotherEvent_throwsNotFound() {
+        Event otherEvent = new Event();
+        otherEvent.setId(2L);
+        EventRegistration pending = createPendingRegistration(100L);
+        pending.setEvent(otherEvent);
+
+        stubOrganiserRole(OrganiserRole.OWNER);
+        when(registrationRepository.findById(100L)).thenReturn(Optional.of(pending));
+
+        assertThrows(ResourceNotFoundException.class, () ->
+                registrationService.updateVerificationStatus(1L, 100L, VerificationStatus.VERIFIED)
+        );
+        verify(registrationRepository, never()).save(any());
+    }
+
+    @Test
+    void updateVerificationStatus_cancelledRegistration_throwsConflict() {
+        EventRegistration cancelled = createRegistration(100L, RegistrationStatus.CANCELLED);
+        cancelled.setVerificationStatus(VerificationStatus.PENDING);
+
+        stubOrganiserRole(OrganiserRole.OWNER);
+        when(registrationRepository.findById(100L)).thenReturn(Optional.of(cancelled));
+
+        assertThrows(IllegalStateException.class, () ->
+                registrationService.updateVerificationStatus(1L, 100L, VerificationStatus.VERIFIED)
+        );
+        verify(registrationRepository, never()).save(any());
+    }
+
+    @Test
+    void updateVerificationStatus_alreadyVerifiedRegistration_throwsConflict() {
+        EventRegistration verified = createRegistration(100L, RegistrationStatus.ACTIVE);
+        verified.setVerificationStatus(VerificationStatus.VERIFIED);
+
+        stubOrganiserRole(OrganiserRole.OWNER);
+        when(registrationRepository.findById(100L)).thenReturn(Optional.of(verified));
+
+        assertThrows(IllegalStateException.class, () ->
+                registrationService.updateVerificationStatus(1L, 100L, VerificationStatus.REJECTED)
+        );
+        verify(registrationRepository, never()).save(any());
+    }
+
+    @Test
+    void updateVerificationStatus_notRequiredRegistration_throwsConflict() {
+        EventRegistration notRequired = createRegistration(100L, RegistrationStatus.ACTIVE);
+
+        stubOrganiserRole(OrganiserRole.OWNER);
+        when(registrationRepository.findById(100L)).thenReturn(Optional.of(notRequired));
+
+        assertThrows(IllegalStateException.class, () ->
+                registrationService.updateVerificationStatus(1L, 100L, VerificationStatus.VERIFIED)
+        );
+        verify(registrationRepository, never()).save(any());
+    }
+
+    @Test
+    void updateVerificationStatus_invalidStatusPending_throwsBadRequest() {
+        stubOrganiserRole(OrganiserRole.OWNER);
+
+        assertThrows(IllegalArgumentException.class, () ->
+                registrationService.updateVerificationStatus(1L, 100L, VerificationStatus.PENDING)
+        );
+        verifyNoInteractions(registrationRepository);
+    }
+
+    @Test
+    void registerForEvent_shouldSetPendingForManualVerificationEvent() {
+        publishedEvent.setRegistrationVerificationMode(RegistrationVerificationMode.MANUAL);
+
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+        when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.empty());
+        when(registrationRepository.countByEventIdAndRegistrationStatus(1L, RegistrationStatus.ACTIVE))
+                .thenReturn(0L);
+        when(registrationRepository.save(any(EventRegistration.class))).thenAnswer(invocation -> {
+            EventRegistration saved = invocation.getArgument(0);
+            saved.setId(100L);
+            return saved;
+        });
+
+        EventRegistrationResponse response = registrationService.registerForEvent(1L, null);
+
+        assertEquals(RegistrationStatus.ACTIVE, response.registrationStatus());
+        assertEquals(VerificationStatus.PENDING, response.verificationStatus());
+        verify(registrationRepository).save(any(EventRegistration.class));
+    }
+
+    @Test
+    void registerForEvent_shouldSetPendingWhenReactivatingCancelledRegistrationForManualEvent() {
+        publishedEvent.setRegistrationVerificationMode(RegistrationVerificationMode.MANUAL);
+        EventRegistration cancelled = createRegistration(100L, RegistrationStatus.CANCELLED);
+        cancelled.setVerificationStatus(VerificationStatus.NOT_REQUIRED);
+
+        when(eventRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(publishedEvent));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+        when(registrationRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.of(cancelled));
+        when(registrationRepository.countByEventIdAndRegistrationStatus(1L, RegistrationStatus.ACTIVE))
+                .thenReturn(0L);
+        when(registrationRepository.save(cancelled)).thenReturn(cancelled);
+
+        EventRegistrationResponse response = registrationService.registerForEvent(1L, null);
+
+        assertEquals(RegistrationStatus.ACTIVE, response.registrationStatus());
+        assertEquals(VerificationStatus.PENDING, response.verificationStatus());
+        assertEquals(VerificationStatus.PENDING, cancelled.getVerificationStatus());
+        verify(registrationRepository).save(cancelled);
     }
 }

@@ -2,6 +2,7 @@ package com.api.eventsphere.event.dto.response;
 
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.enums.EventVisibility;
+import com.api.eventsphere.event.enums.RegistrationVerificationMode;
 
 import java.time.LocalDateTime;
 
@@ -16,5 +17,6 @@ public record EventResponse(
         EventStatus status,
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
-        EventVisibility visibility
+        EventVisibility visibility,
+        RegistrationVerificationMode registrationVerificationMode
 ) {}

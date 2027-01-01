@@ -7,6 +7,7 @@ import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.entity.Event;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.enums.EventVisibility;
+import com.api.eventsphere.event.enums.RegistrationVerificationMode;
 import com.api.eventsphere.event.repositories.EventOrganizerRepository;
 import com.api.eventsphere.event.repositories.EventRepository;
 import com.api.eventsphere.user.entities.AppUser;
@@ -79,7 +80,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 17, 0),
                 "Auditorium, New Administrative Building",
                 500,
-                EventVisibility.PRIVATE
+                EventVisibility.PRIVATE,
+                RegistrationVerificationMode.NONE
         );
 
         when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> {
@@ -95,10 +97,71 @@ public class EventServiceImplementTest {
         assertEquals("Tech Conference", response.title());
         assertEquals(500, response.capacity());
         assertEquals(EventStatus.DRAFT, response.status());
+        assertEquals(RegistrationVerificationMode.NONE, response.registrationVerificationMode());
 
         verify(userRepository).findByEmail("owner@example.com");
         verify(eventRepository, times(1)).save(any(Event.class));
         verify(accessCodeService, times(1)).generateInitialCode(any(Event.class));
+    }
+
+    @Test
+    void createEvent_shouldDefaultVerificationModeToNoneWhenOmitted() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        mockAuthenticatedUser(owner);
+
+        CreateEventRequest request = new CreateEventRequest(
+                "Default Mode Conference",
+                "No mode specified",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 17, 0),
+                "Auditorium",
+                500,
+                EventVisibility.PUBLIC,
+                null
+        );
+
+        when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> {
+            Event event = invocation.getArgument(0);
+            event.setId(1L);
+            return event;
+        });
+
+        EventResponse response = eventService.createEvent(request);
+
+        ArgumentCaptor<Event> eventCaptor = ArgumentCaptor.forClass(Event.class);
+        verify(eventRepository).save(eventCaptor.capture());
+        assertEquals(RegistrationVerificationMode.NONE, eventCaptor.getValue().getRegistrationVerificationMode());
+        assertEquals(RegistrationVerificationMode.NONE, response.registrationVerificationMode());
+    }
+
+    @Test
+    void createEvent_shouldSaveExplicitManualVerificationMode() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        mockAuthenticatedUser(owner);
+
+        CreateEventRequest request = new CreateEventRequest(
+                "Manual Approval Conference",
+                "Requires manual approval",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 17, 0),
+                "Auditorium",
+                500,
+                EventVisibility.PUBLIC,
+                RegistrationVerificationMode.MANUAL
+        );
+
+        when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> {
+            Event event = invocation.getArgument(0);
+            event.setId(1L);
+            return event;
+        });
+
+        EventResponse response = eventService.createEvent(request);
+
+        ArgumentCaptor<Event> eventCaptor = ArgumentCaptor.forClass(Event.class);
+        verify(eventRepository).save(eventCaptor.capture());
+        assertEquals(RegistrationVerificationMode.MANUAL, eventCaptor.getValue().getRegistrationVerificationMode());
+        assertEquals(RegistrationVerificationMode.MANUAL, response.registrationVerificationMode());
     }
 
     @Test
@@ -113,7 +176,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 17, 0),
                 "Auditorium",
                 500,
-                EventVisibility.PUBLIC
+                EventVisibility.PUBLIC,
+                RegistrationVerificationMode.NONE
         );
 
         when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> {
@@ -141,7 +205,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 17, 0),
                 "Room B",
                 50,
-                EventVisibility.PRIVATE
+                EventVisibility.PRIVATE,
+                RegistrationVerificationMode.NONE
         );
 
         when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> {
@@ -169,6 +234,7 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 17, 0),
                 "Room C",
                 100,
+                null,
                 null
         );
 
@@ -194,7 +260,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 10, 0),
                 "Auditorium, New Administrative Building",
                 500,
-                EventVisibility.PRIVATE
+                EventVisibility.PRIVATE,
+                RegistrationVerificationMode.NONE
         );
 
         assertThrows(IllegalArgumentException.class, () -> eventService.createEvent(request));
@@ -333,6 +400,7 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 18, 0),
                 "Kolkata",
                 600,
+                null,
                 null
         );
 
@@ -351,6 +419,62 @@ public class EventServiceImplementTest {
     }
 
     @Test
+    void updateEvent_shouldUpdateVerificationModeToManual() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        mockAuthenticatedUser(owner);
+        Event existingEvent = createSampleEvent(1L, "Old Title", owner);
+        existingEvent.setRegistrationVerificationMode(RegistrationVerificationMode.NONE);
+
+        UpdateEventRequest request = new UpdateEventRequest(
+                "Old Title",
+                "Now manual",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 18, 0),
+                "Kolkata",
+                600,
+                null,
+                RegistrationVerificationMode.MANUAL
+        );
+
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(existingEvent));
+        when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        EventResponse response = eventService.updateEvent(1L, request);
+
+        assertEquals(RegistrationVerificationMode.MANUAL, existingEvent.getRegistrationVerificationMode());
+        assertEquals(RegistrationVerificationMode.MANUAL, response.registrationVerificationMode());
+        verify(eventRepository).save(existingEvent);
+    }
+
+    @Test
+    void updateEvent_shouldRetainExistingVerificationModeWhenNull() {
+        AppUser owner = createSampleUser(1L, "owner@example.com");
+        mockAuthenticatedUser(owner);
+        Event existingEvent = createSampleEvent(1L, "Old Title", owner);
+        existingEvent.setRegistrationVerificationMode(RegistrationVerificationMode.MANUAL);
+
+        UpdateEventRequest request = new UpdateEventRequest(
+                "Updated title",
+                "Mode omitted",
+                LocalDateTime.of(2027, 8, 15, 10, 0),
+                LocalDateTime.of(2027, 8, 15, 18, 0),
+                "Kolkata",
+                600,
+                null,
+                null
+        );
+
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(existingEvent));
+        when(eventRepository.save(any(Event.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        EventResponse response = eventService.updateEvent(1L, request);
+
+        assertEquals(RegistrationVerificationMode.MANUAL, existingEvent.getRegistrationVerificationMode());
+        assertEquals(RegistrationVerificationMode.MANUAL, response.registrationVerificationMode());
+        verify(eventRepository).save(existingEvent);
+    }
+
+    @Test
     void updateEvent_shouldUpdateVisibilityFromPrivateToPublic() {
         AppUser owner = createSampleUser(1L, "owner@example.com");
         mockAuthenticatedUser(owner);
@@ -364,7 +488,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 18, 0),
                 "Kolkata",
                 600,
-                EventVisibility.PUBLIC
+                EventVisibility.PUBLIC,
+                null
         );
 
         when(eventRepository.findById(1L)).thenReturn(Optional.of(existingEvent));
@@ -390,7 +515,8 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 18, 0),
                 "Kolkata",
                 600,
-                EventVisibility.PRIVATE
+                EventVisibility.PRIVATE,
+                null
         );
 
         when(eventRepository.findById(1L)).thenReturn(Optional.of(existingEvent));
@@ -411,6 +537,7 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 18, 0),
                 "Kolkata",
                 600,
+                null,
                 null
         );
 
@@ -439,6 +566,7 @@ public class EventServiceImplementTest {
                 LocalDateTime.of(2027, 8, 15, 18, 0),
                 "Kolkata",
                 600,
+                null,
                 null
         );
 
@@ -586,6 +714,7 @@ public class EventServiceImplementTest {
         event.setCapacity(500);
         event.setStatus(EventStatus.DRAFT);
         event.setVisibility(EventVisibility.PRIVATE);
+        event.setRegistrationVerificationMode(RegistrationVerificationMode.NONE);
         event.setCreatedBy(createdBy);
         return event;
     }

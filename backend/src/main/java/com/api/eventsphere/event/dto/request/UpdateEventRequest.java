@@ -1,6 +1,7 @@
 package com.api.eventsphere.event.dto.request;
 
 import com.api.eventsphere.event.enums.EventVisibility;
+import com.api.eventsphere.event.enums.RegistrationVerificationMode;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -29,5 +30,7 @@ public record UpdateEventRequest(
         @Positive(message="capacity must be greater than zero")
         Integer capacity,
 
-        EventVisibility visibility
+        EventVisibility visibility,
+
+        RegistrationVerificationMode registrationVerificationMode
 ) {}

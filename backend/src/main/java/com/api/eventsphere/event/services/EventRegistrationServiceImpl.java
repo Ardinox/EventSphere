@@ -4,11 +4,9 @@ import com.api.eventsphere.common.exception.ResourceNotFoundException;
 import com.api.eventsphere.event.dto.response.EventRegistrationResponse;
 import com.api.eventsphere.event.entity.Event;
 import com.api.eventsphere.event.entity.EventAccessCode;
+import com.api.eventsphere.event.entity.EventOrganiserEntity;
 import com.api.eventsphere.event.entity.EventRegistration;
-import com.api.eventsphere.event.enums.EventStatus;
-import com.api.eventsphere.event.enums.EventVisibility;
-import com.api.eventsphere.event.enums.RegistrationStatus;
-import com.api.eventsphere.event.enums.VerificationStatus;
+import com.api.eventsphere.event.enums.*;
 import com.api.eventsphere.event.repositories.EventAccessCodeRepository;
 import com.api.eventsphere.event.repositories.EventOrganizerRepository;
 import com.api.eventsphere.event.repositories.EventRegistrationRepository;
@@ -118,7 +116,19 @@ public class EventRegistrationServiceImpl implements EventRegistrationService{
         }
 
         registration.setRegistrationStatus(RegistrationStatus.ACTIVE);
-        registration.setVerificationStatus(VerificationStatus.NOT_REQUIRED);
+        if (event.getRegistrationVerificationMode()
+                == RegistrationVerificationMode.MANUAL) {
+
+            registration.setVerificationStatus(
+                    VerificationStatus.PENDING
+            );
+
+        } else {
+
+            registration.setVerificationStatus(
+                    VerificationStatus.NOT_REQUIRED
+            );
+        }
 
         EventRegistration saved = registrationRepository.save(registration);
 
@@ -149,12 +159,12 @@ public class EventRegistrationServiceImpl implements EventRegistrationService{
                         "Registration not found"
                 ));
 
-        if(registration.getRegistrationStatus()== RegistrationStatus.CANCELED){
+        if(registration.getRegistrationStatus()== RegistrationStatus.CANCELLED){
             throw new IllegalStateException(
                     "Registration is already cancelled"
             );
         }
-        registration.setRegistrationStatus(RegistrationStatus.CANCELED);
+        registration.setRegistrationStatus(RegistrationStatus.CANCELLED);
         registrationRepository.save(registration);
     }
 
@@ -175,6 +185,66 @@ public class EventRegistrationServiceImpl implements EventRegistrationService{
                 .stream()
                 .map(this::mapToResponse)
                 .toList();
+    }
+
+    @Override
+    @Transactional
+    public EventRegistrationResponse updateVerificationStatus(Long eventId, Long registrationId, VerificationStatus status){
+        AppUser user = getCurrentUser();
+        EventOrganiserEntity organiser = organizerRepository
+                .findByEventIdAndUserId(eventId, user.getId())
+                .orElseThrow(() -> new AccessDeniedException(
+                        "You are not an organiser of this event"
+                ));
+
+        if (organiser.getRole() == OrganiserRole.CHECK_IN_STAFF) {
+            throw new AccessDeniedException(
+                    "You do not have permission to verify registrations"
+            );
+        }
+
+        if(status != VerificationStatus.VERIFIED &&
+                status != VerificationStatus.REJECTED){
+            throw new IllegalArgumentException(
+                    "Verification status must be VERIFIED or REJECTED"
+            );
+        }
+
+        EventRegistration registration = registrationRepository
+                .findById(registrationId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Registration not found"
+                        )
+                );
+
+        if(!registration.getEvent().getId().equals(eventId)){
+            throw new ResourceNotFoundException(
+                    "Registration not found for this event"
+            );
+        }
+
+        if(registration.getRegistrationStatus()!=RegistrationStatus.ACTIVE){
+            throw new IllegalStateException(
+                    "Cancelled registrations cannot be verified"
+            );
+        }
+
+        if (registration.getVerificationStatus() == VerificationStatus.NOT_REQUIRED) {
+            throw new IllegalStateException(
+                    "Verification is not required for this registration"
+            );
+        }
+
+        if(registration.getVerificationStatus() != VerificationStatus.PENDING){
+            throw new IllegalStateException(
+                    "Only Pending registrations can be reviewed"
+            );
+        }
+
+        registration.setVerificationStatus(status);
+
+        return mapToResponse(registrationRepository.save(registration));
     }
 
     private AppUser getCurrentUser() {

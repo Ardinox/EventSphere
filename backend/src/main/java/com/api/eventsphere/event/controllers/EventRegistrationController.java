@@ -1,6 +1,7 @@
 package com.api.eventsphere.event.controllers;
 
 import com.api.eventsphere.event.dto.request.RegisterForEventRequest;
+import com.api.eventsphere.event.dto.request.UpdateRegistrationVerificationRequest;
 import com.api.eventsphere.event.dto.response.EventRegistrationResponse;
 import com.api.eventsphere.event.services.EventRegistrationService;
 import jakarta.validation.Valid;
@@ -55,5 +56,18 @@ public class EventRegistrationController {
             @PathVariable Long eventId) {
 
         return registrationService.getMyRegistrations(eventId);
+    }
+
+    @PatchMapping("/{registrationId}/verification")
+    public EventRegistrationResponse updateVerification(
+            @PathVariable Long eventId,
+            @PathVariable Long registrationId,
+            @Valid @RequestBody UpdateRegistrationVerificationRequest request
+    ){
+        return registrationService.updateVerificationStatus(
+                eventId,
+                registrationId,
+                request.verificationStatus()
+        );
     }
 }

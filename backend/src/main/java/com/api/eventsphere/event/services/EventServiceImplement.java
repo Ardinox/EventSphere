@@ -8,6 +8,7 @@ import com.api.eventsphere.event.entity.EventOrganiserEntity;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.enums.EventVisibility;
 import com.api.eventsphere.event.enums.OrganiserRole;
+import com.api.eventsphere.event.enums.RegistrationVerificationMode;
 import com.api.eventsphere.event.repositories.EventOrganizerRepository;
 import com.api.eventsphere.event.repositories.EventRepository;
 import com.api.eventsphere.user.entities.AppUser;
@@ -70,6 +71,11 @@ public class EventServiceImplement implements EventService {
                 request.visibility() == null
                         ? EventVisibility.PRIVATE
                         : request.visibility()
+        );
+        event.setRegistrationVerificationMode(
+                request.registrationVerificationMode() == null
+                        ? RegistrationVerificationMode.NONE
+                        : request.registrationVerificationMode()
         );
 
         Authentication authentication =
@@ -144,6 +150,12 @@ public class EventServiceImplement implements EventService {
 
         if (request.visibility() != null) {
             event.setVisibility(request.visibility());
+        }
+
+        if (request.registrationVerificationMode() != null) {
+            event.setRegistrationVerificationMode(
+                    request.registrationVerificationMode()
+            );
         }
 
         Event updatedEvent = eventRepository.save(event);
@@ -247,7 +259,8 @@ public class EventServiceImplement implements EventService {
                 event.getStatus(),
                 event.getCreatedAt(),
                 event.getUpdatedAt(),
-                event.getVisibility()
+                event.getVisibility(),
+                event.getRegistrationVerificationMode()
         );
     }
 

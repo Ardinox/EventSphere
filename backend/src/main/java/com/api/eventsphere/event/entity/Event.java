@@ -2,6 +2,7 @@ package com.api.eventsphere.event.entity;
 
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.enums.EventVisibility;
+import com.api.eventsphere.event.enums.RegistrationVerificationMode;
 import com.api.eventsphere.user.entities.AppUser;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -56,6 +57,13 @@ public class Event {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private EventVisibility visibility=EventVisibility.PRIVATE;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name="registration_verification_mode",
+            nullable = false,
+            length = 20)
+    private RegistrationVerificationMode registrationVerificationMode
+            =RegistrationVerificationMode.NONE;
 
     @PrePersist
     protected void onCreate() {

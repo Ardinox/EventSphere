@@ -12,6 +12,7 @@ import com.api.eventsphere.event.dto.response.EventResponse;
 import com.api.eventsphere.event.dto.response.EventShareResponse;
 import com.api.eventsphere.event.enums.EventStatus;
 import com.api.eventsphere.event.enums.EventVisibility;
+import com.api.eventsphere.event.enums.RegistrationVerificationMode;
 import com.api.eventsphere.event.services.EventAccessCodeService;
 import com.api.eventsphere.event.services.EventJoinService;
 import com.api.eventsphere.event.services.EventService;
@@ -95,7 +96,8 @@ class EventControllerTest {
                 .andExpect(jsonPath("$.id").value(1))
                 .andExpect(jsonPath("$.title").value("Tech Conference"))
                 .andExpect(jsonPath("$.capacity").value(500))
-                .andExpect(jsonPath("$.status").value("DRAFT"));
+                .andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.registrationVerificationMode").value("NONE"));;
 
         verify(eventService).createEvent(any(CreateEventRequest.class));
     }
@@ -149,6 +151,29 @@ class EventControllerTest {
         verifyNoInteractions(eventService);
     }
 
+    // Test : Reject invalid Verification Mode enum value
+    @Test
+    void createEvent_shouldReturnBadRequestForInvalidVerificationMode() throws Exception {
+        String requestBody = """
+                {
+                    "title": "Tech Conference",
+                    "description": "A technology conference",
+                    "startDateTime": "2027-08-15T10:00:00",
+                    "endDateTime": "2027-08-15T17:00:00",
+                    "venue": "Durgapur",
+                    "capacity": 500,
+                    "registrationVerificationMode": "INVALID_MODE"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(eventService);
+    }
+
     // Test : Reject invalid visibility enum value on update
     @Test
     void updateEvent_shouldReturnBadRequestForInvalidVisibility() throws Exception {
@@ -161,6 +186,29 @@ class EventControllerTest {
                     "venue": "Kolkata",
                     "capacity": 600,
                     "visibility": "INVALID"
+                }
+                """;
+
+        mockMvc.perform(put("/api/v1/events/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(eventService);
+    }
+
+    // Test : Reject invalid Verification Mode enum value on update
+    @Test
+    void updateEvent_shouldReturnBadRequestForInvalidVerificationMode() throws Exception {
+        String requestBody = """
+                {
+                    "title": "Updated Conference",
+                    "description": "Updated conference details",
+                    "startDateTime": "2027-08-15T10:00:00",
+                    "endDateTime": "2027-08-15T18:00:00",
+                    "venue": "Kolkata",
+                    "capacity": 600,
+                    "registrationVerificationMode": "INVALID_MODE"
                 }
                 """;
 
@@ -492,7 +540,6 @@ class EventControllerTest {
 
     // Helper method
     private EventResponse createSampleResponse(Long id, String title) {
-
         return new EventResponse(
                 id,
                 title,
@@ -504,9 +551,11 @@ class EventControllerTest {
                 EventStatus.DRAFT,
                 LocalDateTime.of(2026, 12, 19, 10, 0),
                 LocalDateTime.of(2026, 12, 19, 10, 0),
-                EventVisibility.PRIVATE
+                EventVisibility.PRIVATE,
+                RegistrationVerificationMode.NONE
         );
     }
+
     private EventResponse createSampleResponse(Long id, String title, EventStatus status) {
         return new EventResponse(
                 id,
@@ -519,7 +568,8 @@ class EventControllerTest {
                 status,
                 LocalDateTime.of(2026, 12, 19, 10, 0),
                 LocalDateTime.of(2026, 12, 19, 10, 0),
-                EventVisibility.PRIVATE
+                EventVisibility.PRIVATE,
+                RegistrationVerificationMode.NONE
         );
     }
 

@@ -1,6 +1,7 @@
 package com.api.eventsphere.event.dto.request;
 
 import com.api.eventsphere.event.enums.EventVisibility;
+import com.api.eventsphere.event.enums.RegistrationVerificationMode;
 import jakarta.validation.constraints.*;
 import java.time.LocalDateTime;
 
@@ -25,5 +26,7 @@ public record CreateEventRequest(
         @Positive(message="capacity must be greater than zero")
         Integer capacity,
 
-        EventVisibility visibility
+        EventVisibility visibility,
+
+        RegistrationVerificationMode registrationVerificationMode
 ) {}
