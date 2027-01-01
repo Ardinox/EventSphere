@@ -3,6 +3,7 @@ package com.api.eventsphere.event.controllers;
 import com.api.eventsphere.common.exception.ResourceNotFoundException;
 import com.api.eventsphere.config.SecurityConfig;
 import com.api.eventsphere.event.dto.response.EventRegistrationResponse;
+import com.api.eventsphere.event.enums.RegistrationStatus;
 import com.api.eventsphere.event.enums.VerificationStatus;
 import com.api.eventsphere.event.services.EventRegistrationService;
 import com.api.eventsphere.user.security.AppUserDetailsService;
@@ -10,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -144,12 +147,55 @@ class EventRegistrationControllerTest {
 
     @Test
     void getEventRegistrations_unrelatedUser_returns403() throws Exception {
-        when(registrationService.getMyRegistrations(EVENT_ID))
-                .thenThrow(new AccessDeniedException("Not authorised to view registrations"));
+        when(registrationService.getEventRegistrations(
+                eq(EVENT_ID), isNull(), isNull(), isNull(), any(Pageable.class)
+        )).thenThrow(new AccessDeniedException("You are not authorised to view registrations"));
 
         mockMvc.perform(get("/api/v1/events/{eventId}/registrations", EVENT_ID)
                         .with(jwt()))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void getEventRegistrations_nonExistentEvent_returns404() throws Exception {
+        when(registrationService.getEventRegistrations(
+                eq(999L), isNull(), isNull(), isNull(), any(Pageable.class)
+        )).thenThrow(new ResourceNotFoundException("Event not found"));
+
+        mockMvc.perform(get("/api/v1/events/{eventId}/registrations", 999L)
+                        .with(jwt()))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void getEventRegistrations_authorisedOrganiser_returns200WithFiltersAndPagination() throws Exception {
+        when(registrationService.getEventRegistrations(
+                eq(EVENT_ID),
+                eq(RegistrationStatus.ACTIVE),
+                eq(VerificationStatus.PENDING),
+                eq("joy"),
+                any(Pageable.class)
+        )).thenReturn(Page.empty());
+
+        mockMvc.perform(get("/api/v1/events/{eventId}/registrations", EVENT_ID)
+                        .with(jwt())
+                        .param("registrationStatus", "ACTIVE")
+                        .param("verificationStatus", "PENDING")
+                        .param("search", "joy")
+                        .param("page", "0")
+                        .param("size", "10")
+                        .param("sort", "registeredAt,desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isArray())
+                .andExpect(jsonPath("$.totalElements").value(0));
+
+        verify(registrationService).getEventRegistrations(
+                eq(EVENT_ID),
+                eq(RegistrationStatus.ACTIVE),
+                eq(VerificationStatus.PENDING),
+                eq("joy"),
+                any(Pageable.class)
+        );
     }
 
     @Test

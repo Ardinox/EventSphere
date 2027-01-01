@@ -11,8 +11,12 @@ import com.api.eventsphere.event.repositories.EventAccessCodeRepository;
 import com.api.eventsphere.event.repositories.EventOrganizerRepository;
 import com.api.eventsphere.event.repositories.EventRegistrationRepository;
 import com.api.eventsphere.event.repositories.EventRepository;
+import com.api.eventsphere.event.repositories.specifications.EventRegistrationSpecification;
 import com.api.eventsphere.user.entities.AppUser;
 import com.api.eventsphere.user.repositories.UserRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -245,6 +249,39 @@ public class EventRegistrationServiceImpl implements EventRegistrationService{
         registration.setVerificationStatus(status);
 
         return mapToResponse(registrationRepository.save(registration));
+    }
+
+    @Override
+    public Page<EventRegistrationResponse> getEventRegistrations(
+            Long eventId,
+            RegistrationStatus registrationStatus,
+            VerificationStatus verificationStatus,
+            String search,
+            Pageable pageable){
+        if(!eventRepository.existsById(eventId)){
+            throw new ResourceNotFoundException("Event not found");
+        }
+
+        AppUser currentUser = getCurrentUser();
+
+        boolean isOrganiser = organizerRepository.existsByEventIdAndUserId(eventId, currentUser.getId());
+
+        if(!isOrganiser){
+            throw new AccessDeniedException(
+                    "You are not authorised to view registrations"
+            );
+        }
+        Specification<EventRegistration> specification =
+                Specification
+                        .where(EventRegistrationSpecification.belongsToEvent(eventId))
+                        .and(EventRegistrationSpecification.hasRegistrationStatus(
+                                registrationStatus))
+                        .and(EventRegistrationSpecification.hasVerificationStatus(
+                                verificationStatus))
+                        .and(EventRegistrationSpecification.searchAttendee(search));
+
+        return registrationRepository.findAll(specification, pageable)
+                .map(this::mapToResponse);
     }
 
     private AppUser getCurrentUser() {

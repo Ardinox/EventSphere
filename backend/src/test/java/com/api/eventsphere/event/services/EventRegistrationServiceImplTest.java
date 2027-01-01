@@ -20,6 +20,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.*;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -630,5 +632,68 @@ class EventRegistrationServiceImplTest {
         assertEquals(VerificationStatus.PENDING, response.verificationStatus());
         assertEquals(VerificationStatus.PENDING, cancelled.getVerificationStatus());
         verify(registrationRepository).save(cancelled);
+    }
+
+    @Test
+    void getEventRegistrations_shouldReturnPagedRegistrationsForOrganiser() {
+        EventRegistration registration = createRegistration(100L, RegistrationStatus.ACTIVE);
+        Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "registeredAt"));
+        Page<EventRegistration> page = new PageImpl<>(List.of(registration), pageable, 1);
+
+        when(eventRepository.existsById(1L)).thenReturn(true);
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(true);
+        when(registrationRepository.findAll(any(Specification.class), eq(pageable))).thenReturn(page);
+
+        Page<EventRegistrationResponse> result = registrationService.getEventRegistrations(
+                1L, RegistrationStatus.ACTIVE, VerificationStatus.PENDING, "test", pageable
+        );
+
+        assertEquals(1, result.getContent().size());
+        assertEquals(1, result.getTotalElements());
+        assertEquals(100L, result.getContent().getFirst().id());
+        verify(registrationRepository).findAll(any(Specification.class), eq(pageable));
+    }
+
+    @Test
+    void getEventRegistrations_shouldThrowNotFoundWhenEventDoesNotExist() {
+        Pageable pageable = PageRequest.of(0, 10);
+        when(eventRepository.existsById(99L)).thenReturn(false);
+
+        assertThrows(ResourceNotFoundException.class, () ->
+                registrationService.getEventRegistrations(99L, null, null, null, pageable)
+        );
+        verifyNoInteractions(registrationRepository);
+    }
+
+    @Test
+    void getEventRegistrations_shouldThrowAccessDeniedForUnrelatedUser() {
+        Pageable pageable = PageRequest.of(0, 10);
+        when(eventRepository.existsById(1L)).thenReturn(true);
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
+
+        assertThrows(AccessDeniedException.class, () ->
+                registrationService.getEventRegistrations(1L, null, null, null, pageable)
+        );
+        verify(registrationRepository, never()).findAll(any(Specification.class), any(Pageable.class));
+    }
+
+    @Test
+    void getEventRegistrations_shouldReturnEmptyPageWhenNoMatches() {
+        Pageable pageable = PageRequest.of(0, 10);
+        Page<EventRegistration> emptyPage = Page.empty(pageable);
+
+        when(eventRepository.existsById(1L)).thenReturn(true);
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(true);
+        when(registrationRepository.findAll(any(Specification.class), eq(pageable))).thenReturn(emptyPage);
+
+        Page<EventRegistrationResponse> result = registrationService.getEventRegistrations(
+                1L, RegistrationStatus.CANCELLED, VerificationStatus.REJECTED, "nobody", pageable
+        );
+
+        assertTrue(result.isEmpty());
+        assertEquals(0, result.getTotalElements());
     }
 }

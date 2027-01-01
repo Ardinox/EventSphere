@@ -3,8 +3,14 @@ package com.api.eventsphere.event.controllers;
 import com.api.eventsphere.event.dto.request.RegisterForEventRequest;
 import com.api.eventsphere.event.dto.request.UpdateRegistrationVerificationRequest;
 import com.api.eventsphere.event.dto.response.EventRegistrationResponse;
+import com.api.eventsphere.event.enums.RegistrationStatus;
+import com.api.eventsphere.event.enums.VerificationStatus;
 import com.api.eventsphere.event.services.EventRegistrationService;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -52,10 +58,31 @@ public class EventRegistrationController {
 
     // Organiser view
     @GetMapping
-    public List<EventRegistrationResponse> getEventRegistrations(
-            @PathVariable Long eventId) {
+    public Page<EventRegistrationResponse> getEventRegistrations(
+            @PathVariable Long eventId,
 
-        return registrationService.getMyRegistrations(eventId);
+            @RequestParam(required = false)
+            RegistrationStatus registrationStatus,
+
+            @RequestParam(required = false)
+            VerificationStatus verificationStatus,
+
+            @RequestParam(required = false)
+            String search,
+
+            @PageableDefault(
+                    size = 10,
+                    sort = "registeredAt",
+                    direction = Sort.Direction.DESC
+            ) Pageable pageable) {
+
+        return registrationService.getEventRegistrations(
+                eventId,
+                registrationStatus,
+                verificationStatus,
+                search,
+                pageable
+        );
     }
 
     @PatchMapping("/{registrationId}/verification")
