@@ -13,8 +13,6 @@ import com.api.eventsphere.event.repositories.EventRepository;
 import com.api.eventsphere.user.entities.AppUser;
 import com.api.eventsphere.user.repositories.UserRepository;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,20 +20,23 @@ import java.util.List;
 
 @Service
 @Transactional(readOnly = true)
-public class EventOrganizerImpl implements EventOrganizerService
-{
+public class EventOrganizerImpl implements EventOrganizerService {
+
     private final EventOrganizerRepository organizerRepository;
     private final UserRepository userRepository;
     private final EventRepository eventRepository;
+    private final EventOrganiserPermissionService permissionService;
 
     public EventOrganizerImpl(
             EventOrganizerRepository organizerRepository,
             EventRepository eventRepository,
-            UserRepository userRepository
-    ){
+            UserRepository userRepository,
+            EventOrganiserPermissionService permissionService
+    ) {
         this.organizerRepository = organizerRepository;
         this.userRepository = userRepository;
         this.eventRepository = eventRepository;
+        this.permissionService = permissionService;
     }
 
     @Override
@@ -43,61 +44,38 @@ public class EventOrganizerImpl implements EventOrganizerService
     public EventOrganizerResponse addOrganizer(
             Long eventId,
             AddEventOrganizerRequest request
-    ){
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-
-        String email = authentication.getName();
-
-        AppUser currentUser = userRepository.findByEmail(email)
-                .orElseThrow(()->
-                        new ResourceNotFoundException(
-                                "Authenticated user not found"
-                        )
-                );
-
+    ) {
         Event event = eventRepository.findById(eventId)
-                .orElseThrow(()->
+                .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Event not found with id: " + eventId
                         )
                 );
 
-        EventOrganiserEntity currentOrganizer =
-                organizerRepository.findByEventIdAndUserId(
-                        eventId, currentUser.getId()
-                ).orElseThrow(()->
-                        new AccessDeniedException(
-                                "You are not an organiser of this event"
-                        )
-                );
+        OrganiserRole currentRole = permissionService.getCurrentUserRole(eventId);
+        permissionService.requireAnyRole(eventId, OrganiserRole.OWNER, OrganiserRole.ADMIN);
 
-        if(currentOrganizer.getRole() != OrganiserRole.OWNER &&
-                currentOrganizer.getRole() != OrganiserRole.ADMIN){
-            throw new AccessDeniedException("Only Owner or Admins can add organisers");
-        }
-
-        if (currentOrganizer.getRole() == OrganiserRole.ADMIN &&
+        if (currentRole == OrganiserRole.ADMIN &&
                 request.role() == OrganiserRole.ADMIN) {
-
             throw new AccessDeniedException(
                     "ADMIN cannot assign the ADMIN role"
             );
         }
 
-        if(request.role() == OrganiserRole.OWNER){
+        if (request.role() == OrganiserRole.OWNER) {
             throw new IllegalArgumentException(
                     "OWNER role cannot be assigned"
             );
         }
 
         AppUser targetUser = userRepository.findById(request.userId())
-                .orElseThrow(()->
+                .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "User not found with id: " + request.userId()
                         )
                 );
 
-        if(organizerRepository.existsByEventIdAndUserId(eventId, targetUser.getId())){
+        if (organizerRepository.existsByEventIdAndUserId(eventId, targetUser.getId())) {
             throw new OrganizerAlreadyExistsException(
                     "User is already an organiser of this event"
             );
@@ -114,10 +92,10 @@ public class EventOrganizerImpl implements EventOrganizerService
     }
 
     @Override
-    public List<EventOrganizerResponse> getEventOrganizers(Long eventId){
-        if(!eventRepository.existsById(eventId)){
+    public List<EventOrganizerResponse> getEventOrganizers(Long eventId) {
+        if (!eventRepository.existsById(eventId)) {
             throw new ResourceNotFoundException(
-                    "Event not found with id: "+eventId
+                    "Event not found with id: " + eventId
             );
         }
 
@@ -133,26 +111,39 @@ public class EventOrganizerImpl implements EventOrganizerService
             Long eventId,
             Long userId,
             UpdateOrganiserRoleRequest request
-    ){
-        AppUser currentUser = getCurrentUser();
-
-        EventOrganiserEntity currentOrganizer = getOrganizer(eventId, currentUser.getId());
+    ) {
+        OrganiserRole currentRole = permissionService.getCurrentUserRole(eventId);
+        permissionService.requireAnyRole(eventId, OrganiserRole.OWNER, OrganiserRole.ADMIN);
 
         EventOrganiserEntity targetOrganizer = getOrganizer(eventId, userId);
 
-        validateManagementPermission(currentOrganizer, targetOrganizer);
+        validateManagementPermission(currentRole, targetOrganizer);
 
-        if(request.role() == OrganiserRole.OWNER){
+        if (request.role() == OrganiserRole.OWNER) {
             throw new IllegalArgumentException(
                     "Owner role cannot be assigned"
             );
         }
+
         targetOrganizer.setRole(request.role());
         EventOrganiserEntity saved = organizerRepository.save(targetOrganizer);
         return mapToResponse(saved);
     }
 
-    private EventOrganizerResponse mapToResponse(EventOrganiserEntity organiser){
+    @Override
+    @Transactional
+    public void removeOrganizer(Long eventId, Long userId) {
+        OrganiserRole currentRole = permissionService.getCurrentUserRole(eventId);
+        permissionService.requireAnyRole(eventId, OrganiserRole.OWNER, OrganiserRole.ADMIN);
+
+        EventOrganiserEntity targetOrganizer = getOrganizer(eventId, userId);
+
+        validateManagementPermission(currentRole, targetOrganizer);
+
+        organizerRepository.delete(targetOrganizer);
+    }
+
+    private EventOrganizerResponse mapToResponse(EventOrganiserEntity organiser) {
         AppUser user = organiser.getUser();
 
         return new EventOrganizerResponse(
@@ -165,36 +156,7 @@ public class EventOrganizerImpl implements EventOrganizerService
         );
     }
 
-    @Override
-    @Transactional
-    public void removeOrganizer(Long eventId, Long userId) {
-        AppUser currentUser = getCurrentUser();
-        EventOrganiserEntity currentOrganizer = getOrganizer(eventId, currentUser.getId());
-        EventOrganiserEntity targetOrganizer = getOrganizer(eventId, userId);
-        validateManagementPermission(currentOrganizer, targetOrganizer);
-        organizerRepository.delete(targetOrganizer);
-    }
-
-    private AppUser getCurrentUser() {
-
-        Authentication authentication =
-                SecurityContextHolder.getContext().getAuthentication();
-
-        if (authentication == null ||
-                !authentication.isAuthenticated()) {
-            throw new AccessDeniedException("Authentication required");
-        }
-
-        return userRepository.findByEmail(authentication.getName())
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Authenticated user not found"
-                        )
-                );
-    }
-
     private EventOrganiserEntity getOrganizer(Long eventId, Long userId) {
-
         return organizerRepository.findByEventIdAndUserId(eventId, userId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
@@ -203,21 +165,19 @@ public class EventOrganizerImpl implements EventOrganizerService
                 );
     }
 
-    private void validateManagementPermission(EventOrganiserEntity currentOrganizer, EventOrganiserEntity targetOrganizer){
-        OrganiserRole currentRole = currentOrganizer.getRole();
+    private void validateManagementPermission(
+            OrganiserRole currentRole,
+            EventOrganiserEntity targetOrganizer
+    ) {
         OrganiserRole targetRole = targetOrganizer.getRole();
-
-        if(currentRole!=OrganiserRole.ADMIN &&
-                currentRole!=OrganiserRole.OWNER){
-            throw new AccessDeniedException("Insufficient permissions");
-        }
 
         if (currentRole == OrganiserRole.ADMIN &&
                 (targetRole == OrganiserRole.OWNER ||
-                        targetRole == OrganiserRole.ADMIN)){
+                        targetRole == OrganiserRole.ADMIN)) {
             throw new AccessDeniedException("Insufficient permissions");
         }
-        if(targetRole == OrganiserRole.OWNER){
+
+        if (targetRole == OrganiserRole.OWNER) {
             throw new IllegalArgumentException(
                     "OWNER cannot be modified or removed through this endpoint"
             );

@@ -12,7 +12,6 @@ import com.api.eventsphere.event.repositories.EventOrganizerRepository;
 import com.api.eventsphere.event.repositories.EventRepository;
 import com.api.eventsphere.user.entities.AppUser;
 import com.api.eventsphere.user.repositories.UserRepository;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -23,9 +22,6 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -48,10 +44,7 @@ class EventOrganizerImplTest {
     private UserRepository userRepository;
 
     @Mock
-    private SecurityContext securityContext;
-
-    @Mock
-    private Authentication authentication;
+    private EventOrganiserPermissionService permissionService;
 
     @InjectMocks
     private EventOrganizerImpl eventOrganizerService;
@@ -77,18 +70,6 @@ class EventOrganizerImplTest {
         event.setId(eventId);
     }
 
-    @AfterEach
-    void tearDown() {
-        SecurityContextHolder.clearContext();
-    }
-
-    private void mockAuthenticatedUser(String email) {
-        when(securityContext.getAuthentication()).thenReturn(authentication);
-        when(authentication.getName()).thenReturn(email);
-        lenient().when(authentication.isAuthenticated()).thenReturn(true);
-        SecurityContextHolder.setContext(securityContext);
-    }
-
     private EventOrganiserEntity buildOrganizer(Long id, AppUser user, OrganiserRole role) {
         EventOrganiserEntity entity = new EventOrganiserEntity();
         entity.setId(id);
@@ -106,15 +87,11 @@ class EventOrganizerImplTest {
         @Test
         @DisplayName("Should successfully add organizer when caller is OWNER")
         void addOrganizer_asOwner_success() {
-            mockAuthenticatedUser(currentUser.getEmail());
             AddEventOrganizerRequest request = new AddEventOrganizerRequest(targetUser.getId(), OrganiserRole.ADMIN);
-
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.OWNER);
             EventOrganiserEntity savedOrg = buildOrganizer(101L, targetUser, OrganiserRole.ADMIN);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
             when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.OWNER);
             when(userRepository.findById(targetUser.getId())).thenReturn(Optional.of(targetUser));
             when(organizerRepository.existsByEventIdAndUserId(eventId, targetUser.getId())).thenReturn(false);
             when(organizerRepository.save(any(EventOrganiserEntity.class))).thenReturn(savedOrg);
@@ -127,6 +104,8 @@ class EventOrganizerImplTest {
             assertEquals(targetUser.getEmail(), response.email());
             assertEquals(OrganiserRole.ADMIN, response.role());
 
+            verify(permissionService).requireAnyRole(eventId, OrganiserRole.OWNER, OrganiserRole.ADMIN);
+
             ArgumentCaptor<EventOrganiserEntity> captor = ArgumentCaptor.forClass(EventOrganiserEntity.class);
             verify(organizerRepository).save(captor.capture());
             assertEquals(event, captor.getValue().getEvent());
@@ -135,105 +114,85 @@ class EventOrganizerImplTest {
         }
 
         @Test
-        @DisplayName("Should throw ResourceNotFoundException when authenticated user not found")
-        void addOrganizer_authUserNotFound() {
-            mockAuthenticatedUser(currentUser.getEmail());
-            AddEventOrganizerRequest request = new AddEventOrganizerRequest(targetUser.getId(), OrganiserRole.ADMIN);
-
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.empty());
-
-            assertThrows(ResourceNotFoundException.class,
-                    () -> eventOrganizerService.addOrganizer(eventId, request));
-        }
-
-        @Test
         @DisplayName("Should throw ResourceNotFoundException when event not found")
         void addOrganizer_eventNotFound() {
-            mockAuthenticatedUser(currentUser.getEmail());
             AddEventOrganizerRequest request = new AddEventOrganizerRequest(targetUser.getId(), OrganiserRole.ADMIN);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
             when(eventRepository.findById(eventId)).thenReturn(Optional.empty());
 
             assertThrows(ResourceNotFoundException.class,
                     () -> eventOrganizerService.addOrganizer(eventId, request));
+            verifyNoInteractions(permissionService, userRepository, organizerRepository);
         }
 
         @Test
-        @DisplayName("Should throw AccessDeniedException when caller is not an organizer")
-        void addOrganizer_callerNotOrganizer() {
-            mockAuthenticatedUser(currentUser.getEmail());
+        @DisplayName("Should throw AccessDeniedException when caller lacks required role")
+        void addOrganizer_permissionDenied() {
             AddEventOrganizerRequest request = new AddEventOrganizerRequest(targetUser.getId(), OrganiserRole.ADMIN);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
             when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.empty());
+            doThrow(new AccessDeniedException("You do not have permission to perform this action"))
+                    .when(permissionService)
+                    .requireAnyRole(eventId, OrganiserRole.OWNER, OrganiserRole.ADMIN);
 
             assertThrows(AccessDeniedException.class,
                     () -> eventOrganizerService.addOrganizer(eventId, request));
+            verifyNoInteractions(userRepository, organizerRepository);
         }
 
         @Test
         @DisplayName("Should throw AccessDeniedException when ADMIN tries to assign ADMIN role")
         void addOrganizer_adminAssigningAdmin_throwsAccessDenied() {
-            mockAuthenticatedUser(currentUser.getEmail());
             AddEventOrganizerRequest request = new AddEventOrganizerRequest(targetUser.getId(), OrganiserRole.ADMIN);
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.ADMIN);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
             when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.ADMIN);
 
             assertThrows(AccessDeniedException.class,
                     () -> eventOrganizerService.addOrganizer(eventId, request));
+            verifyNoInteractions(userRepository, organizerRepository);
         }
 
         @Test
         @DisplayName("Should throw IllegalArgumentException when trying to assign OWNER role")
         void addOrganizer_assignOwnerRole_throwsIllegalArgument() {
-            mockAuthenticatedUser(currentUser.getEmail());
             AddEventOrganizerRequest request = new AddEventOrganizerRequest(targetUser.getId(), OrganiserRole.OWNER);
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.OWNER);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
             when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.OWNER);
 
             assertThrows(IllegalArgumentException.class,
                     () -> eventOrganizerService.addOrganizer(eventId, request));
+            verifyNoInteractions(userRepository, organizerRepository);
         }
 
         @Test
         @DisplayName("Should throw ResourceNotFoundException when target user not found")
         void addOrganizer_targetUserNotFound() {
-            mockAuthenticatedUser(currentUser.getEmail());
             AddEventOrganizerRequest request = new AddEventOrganizerRequest(targetUser.getId(), OrganiserRole.ADMIN);
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.OWNER);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
             when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.OWNER);
             when(userRepository.findById(targetUser.getId())).thenReturn(Optional.empty());
 
             assertThrows(ResourceNotFoundException.class,
                     () -> eventOrganizerService.addOrganizer(eventId, request));
+            verifyNoInteractions(organizerRepository);
         }
 
         @Test
         @DisplayName("Should throw OrganizerAlreadyExistsException when target is already an organizer")
         void addOrganizer_alreadyExists() {
-            mockAuthenticatedUser(currentUser.getEmail());
             AddEventOrganizerRequest request = new AddEventOrganizerRequest(targetUser.getId(), OrganiserRole.ADMIN);
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.OWNER);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
             when(eventRepository.findById(eventId)).thenReturn(Optional.of(event));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.OWNER);
             when(userRepository.findById(targetUser.getId())).thenReturn(Optional.of(targetUser));
             when(organizerRepository.existsByEventIdAndUserId(eventId, targetUser.getId())).thenReturn(true);
 
             assertThrows(OrganizerAlreadyExistsException.class,
                     () -> eventOrganizerService.addOrganizer(eventId, request));
+            verify(organizerRepository, never()).save(any());
         }
     }
 
@@ -275,84 +234,74 @@ class EventOrganizerImplTest {
         @Test
         @DisplayName("Should update organizer role when caller is OWNER")
         void updateOrganizer_asOwner_success() {
-            mockAuthenticatedUser(currentUser.getEmail());
-            UpdateOrganiserRoleRequest request = new UpdateOrganiserRoleRequest(OrganiserRole.CHECK_IN_STAFF); // adjust enum if needed
-
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.OWNER);
+            UpdateOrganiserRoleRequest request = new UpdateOrganiserRoleRequest(OrganiserRole.CHECK_IN_STAFF);
             EventOrganiserEntity targetOrg = buildOrganizer(101L, targetUser, OrganiserRole.ADMIN);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.OWNER);
             when(organizerRepository.findByEventIdAndUserId(eventId, targetUser.getId())).thenReturn(Optional.of(targetOrg));
             when(organizerRepository.save(targetOrg)).thenReturn(targetOrg);
 
             EventOrganizerResponse response = eventOrganizerService.updateOrganizer(eventId, targetUser.getId(), request);
 
             assertEquals(request.role(), response.role());
+            verify(permissionService).requireAnyRole(eventId, OrganiserRole.OWNER, OrganiserRole.ADMIN);
             verify(organizerRepository).save(targetOrg);
         }
 
         @Test
         @DisplayName("Should throw AccessDeniedException when ADMIN tries to update another ADMIN")
         void updateOrganizer_adminUpdatingAdmin_throwsAccessDenied() {
-            mockAuthenticatedUser(currentUser.getEmail());
             UpdateOrganiserRoleRequest request = new UpdateOrganiserRoleRequest(OrganiserRole.CHECK_IN_STAFF);
-
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.ADMIN);
             EventOrganiserEntity targetOrg = buildOrganizer(101L, targetUser, OrganiserRole.ADMIN);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.ADMIN);
             when(organizerRepository.findByEventIdAndUserId(eventId, targetUser.getId())).thenReturn(Optional.of(targetOrg));
 
             assertThrows(AccessDeniedException.class,
                     () -> eventOrganizerService.updateOrganizer(eventId, targetUser.getId(), request));
+            verify(organizerRepository, never()).save(any());
         }
 
         @Test
         @DisplayName("Should throw IllegalArgumentException when trying to update target to OWNER")
         void updateOrganizer_toOwnerRole_throwsIllegalArgument() {
-            mockAuthenticatedUser(currentUser.getEmail());
             UpdateOrganiserRoleRequest request = new UpdateOrganiserRoleRequest(OrganiserRole.OWNER);
-
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.OWNER);
             EventOrganiserEntity targetOrg = buildOrganizer(101L, targetUser, OrganiserRole.ADMIN);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.OWNER);
             when(organizerRepository.findByEventIdAndUserId(eventId, targetUser.getId())).thenReturn(Optional.of(targetOrg));
 
             assertThrows(IllegalArgumentException.class,
                     () -> eventOrganizerService.updateOrganizer(eventId, targetUser.getId(), request));
+            verify(organizerRepository, never()).save(any());
         }
 
         @Test
         @DisplayName("Should throw IllegalArgumentException when trying to modify an OWNER")
         void updateOrganizer_targetIsOwner_throwsIllegalArgument() {
-            mockAuthenticatedUser(currentUser.getEmail());
             UpdateOrganiserRoleRequest request = new UpdateOrganiserRoleRequest(OrganiserRole.ADMIN);
-
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.OWNER);
             EventOrganiserEntity targetOrg = buildOrganizer(101L, targetUser, OrganiserRole.OWNER);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.OWNER);
             when(organizerRepository.findByEventIdAndUserId(eventId, targetUser.getId())).thenReturn(Optional.of(targetOrg));
 
             assertThrows(IllegalArgumentException.class,
                     () -> eventOrganizerService.updateOrganizer(eventId, targetUser.getId(), request));
+            verify(organizerRepository, never()).save(any());
         }
 
         @Test
-        @DisplayName("Should throw AccessDeniedException when authentication is null")
-        void updateOrganizer_unauthenticated_throwsAccessDenied() {
-            when(securityContext.getAuthentication()).thenReturn(null);
-            SecurityContextHolder.setContext(securityContext);
-
+        @DisplayName("Should throw AccessDeniedException when permission denied")
+        void updateOrganizer_permissionDenied_throwsAccessDenied() {
             UpdateOrganiserRoleRequest request = new UpdateOrganiserRoleRequest(OrganiserRole.ADMIN);
+
+            doThrow(new AccessDeniedException("Authentication required"))
+                    .when(permissionService)
+                    .requireAnyRole(eventId, OrganiserRole.OWNER, OrganiserRole.ADMIN);
 
             assertThrows(AccessDeniedException.class,
                     () -> eventOrganizerService.updateOrganizer(eventId, targetUser.getId(), request));
+            verifyNoInteractions(organizerRepository);
         }
     }
 
@@ -363,33 +312,37 @@ class EventOrganizerImplTest {
         @Test
         @DisplayName("Should remove organizer when caller has permission")
         void removeOrganizer_success() {
-            mockAuthenticatedUser(currentUser.getEmail());
-
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.OWNER);
             EventOrganiserEntity targetOrg = buildOrganizer(101L, targetUser, OrganiserRole.ADMIN);
 
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
-            lenient().when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.OWNER);
             when(organizerRepository.findByEventIdAndUserId(eventId, targetUser.getId())).thenReturn(Optional.of(targetOrg));
 
             eventOrganizerService.removeOrganizer(eventId, targetUser.getId());
 
+            verify(permissionService).requireAnyRole(eventId, OrganiserRole.OWNER, OrganiserRole.ADMIN);
             verify(organizerRepository).delete(targetOrg);
         }
 
         @Test
         @DisplayName("Should throw ResourceNotFoundException when target organizer not found")
         void removeOrganizer_targetNotFound() {
-            mockAuthenticatedUser(currentUser.getEmail());
-
-            EventOrganiserEntity currentOrg = buildOrganizer(100L, currentUser, OrganiserRole.OWNER);
-
-            when(userRepository.findByEmail(currentUser.getEmail())).thenReturn(Optional.of(currentUser));
-            when(organizerRepository.findByEventIdAndUserId(eventId, currentUser.getId())).thenReturn(Optional.of(currentOrg));
+            when(permissionService.getCurrentUserRole(eventId)).thenReturn(OrganiserRole.OWNER);
             when(organizerRepository.findByEventIdAndUserId(eventId, targetUser.getId())).thenReturn(Optional.empty());
 
             assertThrows(ResourceNotFoundException.class,
                     () -> eventOrganizerService.removeOrganizer(eventId, targetUser.getId()));
+        }
+
+        @Test
+        @DisplayName("Should throw AccessDeniedException when permission denied")
+        void removeOrganizer_permissionDenied() {
+            doThrow(new AccessDeniedException("You do not have permission to perform this action"))
+                    .when(permissionService)
+                    .requireAnyRole(eventId, OrganiserRole.OWNER, OrganiserRole.ADMIN);
+
+            assertThrows(AccessDeniedException.class,
+                    () -> eventOrganizerService.removeOrganizer(eventId, targetUser.getId()));
+            verifyNoInteractions(organizerRepository);
         }
     }
 }

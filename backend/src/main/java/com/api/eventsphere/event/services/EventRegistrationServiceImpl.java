@@ -34,19 +34,22 @@ public class EventRegistrationServiceImpl implements EventRegistrationService{
     private final UserRepository userRepository;
     private final EventOrganizerRepository organizerRepository;
     private final EventAccessCodeRepository  accessCodeRepository;
+    private final EventOrganiserPermissionService permissionService;
 
     public EventRegistrationServiceImpl(
             EventRegistrationRepository registrationRepository,
             EventRepository eventRepository,
             UserRepository userRepository,
             EventOrganizerRepository organizerRepository,
-            EventAccessCodeRepository  accessCodeRepository
+            EventAccessCodeRepository  accessCodeRepository,
+            EventOrganiserPermissionService permissionService
     ) {
         this.registrationRepository = registrationRepository;
         this.eventRepository = eventRepository;
         this.userRepository = userRepository;
         this.organizerRepository = organizerRepository;
         this.accessCodeRepository = accessCodeRepository;
+        this.permissionService = permissionService;
     }
 
     @Override
@@ -194,18 +197,12 @@ public class EventRegistrationServiceImpl implements EventRegistrationService{
     @Override
     @Transactional
     public EventRegistrationResponse updateVerificationStatus(Long eventId, Long registrationId, VerificationStatus status){
-        AppUser user = getCurrentUser();
-        EventOrganiserEntity organiser = organizerRepository
-                .findByEventIdAndUserId(eventId, user.getId())
-                .orElseThrow(() -> new AccessDeniedException(
-                        "You are not an organiser of this event"
-                ));
-
-        if (organiser.getRole() == OrganiserRole.CHECK_IN_STAFF) {
-            throw new AccessDeniedException(
-                    "You do not have permission to verify registrations"
-            );
-        }
+        permissionService.requireAnyRole(
+                eventId,
+                OrganiserRole.OWNER,
+                OrganiserRole.ADMIN,
+                OrganiserRole.REGISTRATION_MANAGER
+        );
 
         if(status != VerificationStatus.VERIFIED &&
                 status != VerificationStatus.REJECTED){
@@ -258,19 +255,16 @@ public class EventRegistrationServiceImpl implements EventRegistrationService{
             VerificationStatus verificationStatus,
             String search,
             Pageable pageable){
-        if(!eventRepository.existsById(eventId)){
+        if(!eventRepository.existsById(eventId)) {
             throw new ResourceNotFoundException("Event not found");
         }
 
-        AppUser currentUser = getCurrentUser();
-
-        boolean isOrganiser = organizerRepository.existsByEventIdAndUserId(eventId, currentUser.getId());
-
-        if(!isOrganiser){
-            throw new AccessDeniedException(
-                    "You are not authorised to view registrations"
-            );
-        }
+        permissionService.requireAnyRole(
+                eventId,
+                OrganiserRole.OWNER,
+                OrganiserRole.ADMIN,
+                OrganiserRole.REGISTRATION_MANAGER
+        );
         Specification<EventRegistration> specification =
                 Specification
                         .where(EventRegistrationSpecification.belongsToEvent(eventId))

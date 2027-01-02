@@ -35,6 +35,7 @@ public class EventAccessCodeServiceImpl implements EventAccessCodeService {
     private final EventRepository eventRepository;
     private final EventOrganizerRepository organizerRepository;
     private final UserRepository userRepository;
+    private final EventOrganiserPermissionService permissionService;
     private final String frontendBaseUrl;
 
     public EventAccessCodeServiceImpl(
@@ -42,6 +43,7 @@ public class EventAccessCodeServiceImpl implements EventAccessCodeService {
             EventRepository eventRepository,
             EventOrganizerRepository organizerRepository,
             UserRepository userRepository,
+            EventOrganiserPermissionService permissionService,
             @Value("${app.frontend.base-url:http://localhost:3000}")
             String frontendBaseUrl) {
 
@@ -49,6 +51,7 @@ public class EventAccessCodeServiceImpl implements EventAccessCodeService {
         this.eventRepository = eventRepository;
         this.organizerRepository = organizerRepository;
         this.userRepository = userRepository;
+        this.permissionService = permissionService;
         this.frontendBaseUrl = frontendBaseUrl;
     }
 
@@ -98,25 +101,8 @@ public class EventAccessCodeServiceImpl implements EventAccessCodeService {
                         "Event not found with id: " + eventId
                 ));
 
-        String email = SecurityContextHolder.getContext().getAuthentication().getName();
 
-        AppUser currentUser = userRepository.findByEmail(email)
-                .orElseThrow(() -> new AccessDeniedException(
-                        "User not found"
-                ));
-
-        EventOrganiserEntity organizer = organizerRepository
-                .findByEventIdAndUserId(eventId, currentUser.getId())
-                .orElseThrow(() -> new AccessDeniedException(
-                        "You are not an organizer of this event"
-                ));
-
-        if (organizer.getRole() != OrganiserRole.OWNER
-                && organizer.getRole() != OrganiserRole.ADMIN) {
-            throw new AccessDeniedException(
-                    "Only OWNER or ADMIN can access event sharing details"
-            );
-        }
+        permissionService.requireAnyRole(eventId,OrganiserRole.OWNER, OrganiserRole.ADMIN);
 
         EventAccessCode accessCode = accessCodeRepository
                 .findByEventIdAndActiveTrue(eventId)

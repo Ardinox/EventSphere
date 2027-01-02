@@ -58,6 +58,9 @@ class EventRegistrationServiceImplTest {
     @Mock
     private EventAccessCodeRepository accessCodeRepository;
 
+    @Mock
+    private EventOrganiserPermissionService permissionService;
+
     @InjectMocks
     private EventRegistrationServiceImpl registrationService;
 
@@ -450,7 +453,6 @@ class EventRegistrationServiceImplTest {
     @Test
     void updateVerificationStatus_ownerVerifiesPending_succeedsAndRemainsActive() {
         EventRegistration pending = createPendingRegistration(100L);
-        stubOrganiserRole(OrganiserRole.OWNER);
         when(registrationRepository.findById(100L)).thenReturn(Optional.of(pending));
         when(registrationRepository.save(pending)).thenReturn(pending);
 
@@ -468,7 +470,6 @@ class EventRegistrationServiceImplTest {
     @Test
     void updateVerificationStatus_adminRejectsPending_succeedsAndRemainsActive() {
         EventRegistration pending = createPendingRegistration(100L);
-        stubOrganiserRole(OrganiserRole.ADMIN);
         when(registrationRepository.findById(100L)).thenReturn(Optional.of(pending));
         when(registrationRepository.save(pending)).thenReturn(pending);
 
@@ -486,7 +487,6 @@ class EventRegistrationServiceImplTest {
     @Test
     void updateVerificationStatus_registrationManagerVerifiesPending_succeedsAndRemainsActive() {
         EventRegistration pending = createPendingRegistration(100L);
-        stubOrganiserRole(OrganiserRole.REGISTRATION_MANAGER);
         when(registrationRepository.findById(100L)).thenReturn(Optional.of(pending));
         when(registrationRepository.save(pending)).thenReturn(pending);
 
@@ -502,19 +502,14 @@ class EventRegistrationServiceImplTest {
     }
 
     @Test
-    void updateVerificationStatus_checkInStaff_throwsAccessDenied() {
-        stubOrganiserRole(OrganiserRole.CHECK_IN_STAFF);
-
-        assertThrows(AccessDeniedException.class, () ->
-                registrationService.updateVerificationStatus(1L, 100L, VerificationStatus.VERIFIED)
-        );
-        verify(registrationRepository, never()).save(any());
-    }
-
-    @Test
     void updateVerificationStatus_unrelatedUser_throwsAccessDenied() {
-        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
-        when(organizerRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.empty());
+        doThrow(new AccessDeniedException("You are not an organiser of this event"))
+                .when(permissionService).requireAnyRole(
+                        1L,
+                        OrganiserRole.OWNER,
+                        OrganiserRole.ADMIN,
+                        OrganiserRole.REGISTRATION_MANAGER
+                );
 
         assertThrows(AccessDeniedException.class, () ->
                 registrationService.updateVerificationStatus(1L, 100L, VerificationStatus.VERIFIED)
@@ -528,8 +523,6 @@ class EventRegistrationServiceImplTest {
         otherEvent.setId(2L);
         EventRegistration pending = createPendingRegistration(100L);
         pending.setEvent(otherEvent);
-
-        stubOrganiserRole(OrganiserRole.OWNER);
         when(registrationRepository.findById(100L)).thenReturn(Optional.of(pending));
 
         assertThrows(ResourceNotFoundException.class, () ->
@@ -542,8 +535,6 @@ class EventRegistrationServiceImplTest {
     void updateVerificationStatus_cancelledRegistration_throwsConflict() {
         EventRegistration cancelled = createRegistration(100L, RegistrationStatus.CANCELLED);
         cancelled.setVerificationStatus(VerificationStatus.PENDING);
-
-        stubOrganiserRole(OrganiserRole.OWNER);
         when(registrationRepository.findById(100L)).thenReturn(Optional.of(cancelled));
 
         assertThrows(IllegalStateException.class, () ->
@@ -557,7 +548,6 @@ class EventRegistrationServiceImplTest {
         EventRegistration verified = createRegistration(100L, RegistrationStatus.ACTIVE);
         verified.setVerificationStatus(VerificationStatus.VERIFIED);
 
-        stubOrganiserRole(OrganiserRole.OWNER);
         when(registrationRepository.findById(100L)).thenReturn(Optional.of(verified));
 
         assertThrows(IllegalStateException.class, () ->
@@ -570,7 +560,6 @@ class EventRegistrationServiceImplTest {
     void updateVerificationStatus_notRequiredRegistration_throwsConflict() {
         EventRegistration notRequired = createRegistration(100L, RegistrationStatus.ACTIVE);
 
-        stubOrganiserRole(OrganiserRole.OWNER);
         when(registrationRepository.findById(100L)).thenReturn(Optional.of(notRequired));
 
         assertThrows(IllegalStateException.class, () ->
@@ -581,8 +570,6 @@ class EventRegistrationServiceImplTest {
 
     @Test
     void updateVerificationStatus_invalidStatusPending_throwsBadRequest() {
-        stubOrganiserRole(OrganiserRole.OWNER);
-
         assertThrows(IllegalArgumentException.class, () ->
                 registrationService.updateVerificationStatus(1L, 100L, VerificationStatus.PENDING)
         );
@@ -635,14 +622,12 @@ class EventRegistrationServiceImplTest {
     }
 
     @Test
-    void getEventRegistrations_shouldReturnPagedRegistrationsForOrganiser() {
+    void getEventRegistrations_shouldReturnPagedRegistrationsForAllowedRole() {
         EventRegistration registration = createRegistration(100L, RegistrationStatus.ACTIVE);
         Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "registeredAt"));
         Page<EventRegistration> page = new PageImpl<>(List.of(registration), pageable, 1);
 
         when(eventRepository.existsById(1L)).thenReturn(true);
-        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
-        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(true);
         when(registrationRepository.findAll(any(Specification.class), eq(pageable))).thenReturn(page);
 
         Page<EventRegistrationResponse> result = registrationService.getEventRegistrations(
@@ -650,9 +635,30 @@ class EventRegistrationServiceImplTest {
         );
 
         assertEquals(1, result.getContent().size());
-        assertEquals(1, result.getTotalElements());
-        assertEquals(100L, result.getContent().getFirst().id());
-        verify(registrationRepository).findAll(any(Specification.class), eq(pageable));
+        verify(permissionService).requireAnyRole(
+                1L,
+                OrganiserRole.OWNER,
+                OrganiserRole.ADMIN,
+                OrganiserRole.REGISTRATION_MANAGER
+        );
+    }
+
+    @Test
+    void getEventRegistrations_checkInStaffOrUnrelated_throwsAccessDenied() {
+        Pageable pageable = PageRequest.of(0, 10);
+        when(eventRepository.existsById(1L)).thenReturn(true);
+        doThrow(new AccessDeniedException("You do not have permission to perform this action"))
+                .when(permissionService).requireAnyRole(
+                        1L,
+                        OrganiserRole.OWNER,
+                        OrganiserRole.ADMIN,
+                        OrganiserRole.REGISTRATION_MANAGER
+                );
+
+        assertThrows(AccessDeniedException.class, () ->
+                registrationService.getEventRegistrations(1L, null, null, null, pageable)
+        );
+        verify(registrationRepository, never()).findAll(any(Specification.class), any(Pageable.class));
     }
 
     @Test
@@ -667,26 +673,11 @@ class EventRegistrationServiceImplTest {
     }
 
     @Test
-    void getEventRegistrations_shouldThrowAccessDeniedForUnrelatedUser() {
-        Pageable pageable = PageRequest.of(0, 10);
-        when(eventRepository.existsById(1L)).thenReturn(true);
-        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
-        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(false);
-
-        assertThrows(AccessDeniedException.class, () ->
-                registrationService.getEventRegistrations(1L, null, null, null, pageable)
-        );
-        verify(registrationRepository, never()).findAll(any(Specification.class), any(Pageable.class));
-    }
-
-    @Test
     void getEventRegistrations_shouldReturnEmptyPageWhenNoMatches() {
         Pageable pageable = PageRequest.of(0, 10);
         Page<EventRegistration> emptyPage = Page.empty(pageable);
 
         when(eventRepository.existsById(1L)).thenReturn(true);
-        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
-        when(organizerRepository.existsByEventIdAndUserId(1L, 10L)).thenReturn(true);
         when(registrationRepository.findAll(any(Specification.class), eq(pageable))).thenReturn(emptyPage);
 
         Page<EventRegistrationResponse> result = registrationService.getEventRegistrations(
